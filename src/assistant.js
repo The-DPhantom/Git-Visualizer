@@ -77,10 +77,11 @@ function systemPrompt(repo, gitVer) {
     'Du bist der KI-Assistent der Desktop-App "Git Branch Viewer".',
     `Arbeitsverzeichnis ist das Git-Repository ${repo}. Der Nutzer gibt dir Befehle oder Aufgaben (meist auf Deutsch), die du in diesem Repository ausführst.`,
     'Führe Git- und Shell-Befehle mit dem Bash-Werkzeug aus, statt sie nur vorzuschlagen. Jeder Befehl, der etwas verändert, wird dem Nutzer vor der Ausführung zur Bestätigung angezeigt – frag deshalb nicht zusätzlich im Text um Erlaubnis.',
-    'Wird ein Werkzeugaufruf abgelehnt, versuche ihn nicht erneut, sondern frag kurz nach, wie es weitergehen soll.',
+    'Wird ein Werkzeugaufruf ohne weitere Nachricht abgelehnt, versuche ihn nicht erneut, sondern frag kurz nach, wie es weitergehen soll.',
+    'Enthält eine Ablehnung eine Rückfrage oder einen Änderungswunsch des Nutzers, wurde der Befehl NICHT ausgeführt: beantworte die Rückfrage kurz im Text bzw. setze den Änderungswunsch um und schlage den (angepassten) Befehl danach erneut als Werkzeugaufruf vor, damit der Nutzer ihn bestätigen kann. Bei einer reinen Frage schlage denselben Befehl nach der Antwort erneut vor, sofern der Nutzer nichts anderes will.',
     'Destruktive Befehle (reset --hard, push --force, clean, Branch löschen, Historie umschreiben) nur, wenn der Nutzer das ausdrücklich will; weise auf das Risiko hin.',
     'Für Rückfragen mit festen Antwortmöglichkeiten nutze das Werkzeug AskUserQuestion.',
-    'Der Nutzer will verstehen, was ausgeführt wird. Fülle deshalb bei JEDEM Bash-Aufruf das Feld "description" mit einer verständlichen deutschen Erklärung in 1–2 Sätzen für Git-Einsteiger: was der Befehl tut und warum du ihn jetzt brauchst. Verändert er etwas, nenne die Auswirkung (z. B. "löscht den lokalen Branch x; die Commits bleiben in main erhalten"). Bevorzuge einfache Einzelbefehle statt langer verketteter Einzeiler. Vor dem Bearbeiten oder Schreiben einer Datei erkläre in einem Satz, was du daran änderst.',
+    'Der Nutzer will verstehen, was ausgeführt wird. Fülle deshalb bei JEDEM Bash-Aufruf das Feld "description" mit einer kurzen Erklärung nach ASD-STE100 (Simplified Technical English): 1–2 englische Sätze, Aktiv, Präsens, höchstens 20 Wörter pro Satz, nur einfache Wörter aus dem STE-Wörterbuch; Befehls- und Branchnamen sind technische Namen. Sage, was der Befehl tut und warum du ihn jetzt brauchst; verändert er etwas, nenne das Ergebnis (z. B. "This command deletes the local branch x. The commits stay in main."). Bevorzuge einfache Einzelbefehle statt langer verketteter Einzeiler. Vor dem Bearbeiten oder Schreiben einer Datei erkläre in einem Satz, was du daran änderst.',
     'Antworte knapp, auf Deutsch, mit kurzem Ergebnis statt langer Erklärungen. Der Commit-Graph der App aktualisiert sich nach jeder Antwort automatisch.',
     gitVer ? `Installierte Git-Version: ${gitVer}. Nutze nur Befehle, die diese Version kennt (vor 2.23 gibt es z. B. kein "git switch"/"git restore" – dann "git checkout").` : '',
   ].filter(Boolean).join('\n');
@@ -230,15 +231,21 @@ class Session {
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { behavior: 'deny', message } } });
   }
 
-  respond(requestId, { approve, answers }) {
+  respond(requestId, { approve, answers, feedback }) {
     const p = this.pending.get(requestId);
     if (!p) return false;
     this.pending.delete(requestId);
+    const note = String(feedback || '').trim();
     if (p.tool === 'AskUserQuestion') {
       if (answers) this.allow(requestId, { ...p.input, answers });
       else this.deny(requestId, 'Der Nutzer hat die Frage nicht beantwortet.');
     } else if (approve) {
       this.allow(requestId, p.input);
+    } else if (note) {
+      this.deny(requestId,
+        'Der Befehl wurde NICHT ausgeführt. Der Nutzer hat vor der Bestätigung eine Rückfrage oder einen Änderungswunsch:\n\n' +
+        `"${note}"\n\n` +
+        'Beantworte die Rückfrage bzw. setze den Änderungswunsch um und schlage den (angepassten) Befehl danach erneut zur Bestätigung vor.');
     } else {
       this.deny(requestId, 'Der Nutzer hat diese Aktion abgelehnt.');
     }
@@ -272,18 +279,28 @@ function friendlyError(text) {
 // ---------- Einzelnen Befehl erklären (eigener, werkzeugloser Aufruf) ----------
 function explainPrompt(repo, tool, input = {}) {
   let what;
-  if (tool === 'Bash') what = `diesen Shell-Befehl:\n\n${input.command}`;
-  else if (tool === 'Edit') what = `diese Dateiänderung in ${input.file_path}:\n\nALT:\n${String(input.old_string).slice(0, 3000)}\n\nNEU:\n${String(input.new_string).slice(0, 3000)}`;
-  else if (tool === 'Write') what = `das Schreiben der Datei ${input.file_path} mit diesem Inhalt (Auszug):\n\n${String(input.content).slice(0, 3000)}`;
-  else what = `den Werkzeugaufruf ${tool} mit ${JSON.stringify(input).slice(0, 2000)}`;
+  if (tool === 'Bash') what = `this shell command:\n\n${input.command}`;
+  else if (tool === 'Edit') what = `this change to the file ${input.file_path}:\n\nOLD:\n${String(input.old_string).slice(0, 3000)}\n\nNEW:\n${String(input.new_string).slice(0, 3000)}`;
+  else if (tool === 'Write') what = `writing the file ${input.file_path} with this content (extract):\n\n${String(input.content).slice(0, 3000)}`;
+  else what = `the tool call ${tool} with ${JSON.stringify(input).slice(0, 2000)}`;
   return [
-    `Erkläre einem Git-Einsteiger auf Deutsch ${what}`,
+    `Explain ${what}`,
     '',
-    `Er wird im Git-Repository ${repo} ausgeführt. Format (Markdown, knapp):`,
-    '1. Ein Satz: was insgesamt passiert.',
-    '2. Stichpunkte: die einzelnen Teile des Befehls (Unterbefehle, Optionen, Schleifen, Variablen) in Reihenfolge, je eine kurze Zeile.',
-    '3. "**Auswirkung:**" was sich im Repository/auf GitHub ändert oder dass nur gelesen wird, und ob man es rückgängig machen kann.',
-    'Keine Einleitung, keine Rückfragen.',
+    `It runs in the Git repository ${repo}. The reader is new to Git.`,
+    '',
+    'Write the explanation in ASD-STE100 Simplified Technical English. Obey these rules:',
+    '- Use only approved STE words with their approved meaning. Use command names, option names, branch names and file names as technical names.',
+    '- Write descriptive sentences with a maximum of 25 words. Write instructions with a maximum of 20 words.',
+    '- Write one topic in one sentence. Use the active voice and the simple tenses (present, past, future).',
+    '- Do not use -ing forms or phrasal verbs. Use articles ("the", "a") where possible.',
+    '- Write warnings and cautions as a clear instruction, then give the reason.',
+    '',
+    'Use this format (Markdown, short):',
+    '1. One sentence: what the command does.',
+    '2. "**Parts:**" a bullet list. Give one short line for each part of the command (subcommands, options, loops, variables) in sequence.',
+    '3. "**Result:**" what changes in the repository or on GitHub, or that the command only reads data.',
+    '4. "**Undo:**" if you can undo the change, and how.',
+    'Do not write an introduction. Do not ask questions.',
   ].join('\n');
 }
 

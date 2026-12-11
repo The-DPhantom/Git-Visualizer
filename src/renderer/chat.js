@@ -212,33 +212,91 @@
     let status = '';
     if (p?.state === 'pending') status = '<span class="c-state wait">wartet auf Bestätigung</span>';
     else if (p?.state === 'denied') status = '<span class="c-state err">abgelehnt</span>';
+    else if (p?.state === 'feedback') status = '<span class="c-state run">Rückfrage gesendet</span>';
     else if (e.output == null) status = '<span class="c-state run">läuft…</span>';
     else if (e.isError) status = '<span class="c-state err">Fehler</span>';
     div.classList.toggle('needs-ok', p?.state === 'pending');
+
+    // Ein einziger Erklärkasten: kurze Beschreibung der KI, ersetzt durch die
+    // ausführliche STE-Erklärung, sobald sie da ist.
     const x = e.explain;
+    const desc = e.name === 'Bash' ? s.note : '';
     let explainHtml = '';
-    if (x?.state === 'loading') explainHtml = '<div class="c-explain loading">Erkläre den Befehl…</div>';
-    else if (x?.state === 'error') explainHtml = `<div class="c-explain err">Erklärung fehlgeschlagen: ${esc(x.text)} <button class="link-btn" data-act="explain">Nochmal</button></div>`;
-    else if (x?.state === 'done') explainHtml = `<details class="c-explain" open><summary>Erklärung</summary><div class="c-explain-body">${md(x.text)}</div></details>`;
-    const canExplain = EXPLAINABLE.has(e.name) && !x;
+    if (EXPLAINABLE.has(e.name)) {
+      let body = '';
+      if (x?.state === 'done') body = md(x.text);
+      else {
+        if (desc) body += `<div>${esc(desc)}</div>`;
+        if (x?.state === 'loading') body += '<div class="c-explain-more loading">Detailed explanation loads…</div>';
+        else if (x?.state === 'error') body += `<div class="c-explain-more err">Erklärung fehlgeschlagen: ${esc(x.text)} <button class="link-btn" data-act="explain">Nochmal</button></div>`;
+        else body += '<button class="link-btn c-explain-more" data-act="explain">Ausführlich erklären</button>';
+      }
+      explainHtml = `<details class="c-explain" ${e.explainClosed ? '' : 'open'}><summary>Erklärung · ASD-STE100</summary><div class="c-explain-body">${body}</div></details>`;
+    }
+    const note = !EXPLAINABLE.has(e.name) || e.name !== 'Bash' ? s.note : '';
+
+    let feedbackHtml = '';
+    if (p?.state === 'pending' && e.fbOpen) {
+      feedbackHtml = `
+        <div class="c-feedback-form">
+          <textarea class="input" rows="2" placeholder="Rückfrage oder Änderungswunsch, z. B. „Warum --merge und nicht --squash?“ oder „Nimm lieber --squash“ (Strg+Enter = senden)">${esc(e.fbDraft || '')}</textarea>
+          <div class="c-actions">
+            <button class="btn primary" data-act="fb-send">Senden</button>
+            <button class="btn" data-act="fb-cancel">Abbrechen</button>
+          </div>
+          <div class="c-tool-note">Der Befehl wird dann nicht ausgeführt. Die KI antwortet und schlägt ihn bei Bedarf angepasst erneut vor.</div>
+        </div>`;
+    }
+    const showOutput = e.output && p?.state !== 'denied' && p?.state !== 'feedback';
+
     div.innerHTML = `
       <div class="c-tool-head">
         <span class="c-tool-icon">${esc(s.icon)}</span>
         <code class="c-tool-cmd">${esc(s.text)}</code>
         ${status}
       </div>
-      ${s.note ? `<div class="${e.name === 'Bash' ? 'c-tool-why' : 'c-tool-note'}">${esc(s.note)}</div>` : ''}
+      ${note ? `<div class="c-tool-note">${esc(note)}</div>` : ''}
       ${explainHtml}
-      ${canExplain ? '<button class="link-btn c-explain-btn" data-act="explain">? Was macht das genau?</button>' : ''}
       ${p?.state === 'pending' ? `${permissionDetail(e.name, e.input)}
         <div class="c-actions">
           <button class="btn primary" data-act="approve">Ausführen</button>
           <button class="btn" data-act="deny">Ablehnen</button>
-        </div>` : ''}
-      ${e.output ? `<details class="c-out"${e.isError ? ' open' : ''}><summary>Ausgabe</summary><pre>${esc(e.output)}</pre></details>` : ''}`;
-    div.querySelector('[data-act="approve"]')?.addEventListener('click', () => answerPermission(e, true));
-    div.querySelector('[data-act="deny"]')?.addEventListener('click', () => answerPermission(e, false));
-    div.querySelector('[data-act="explain"]')?.addEventListener('click', () => explainTool(e));
+          <button class="btn${e.fbOpen ? ' active' : ''}" data-act="fb-toggle" title="Frage zum Befehl stellen oder eine Änderung wünschen">💬 Rückfrage / Ändern</button>
+        </div>${feedbackHtml}` : ''}
+      ${p?.state === 'feedback' ? `<div class="c-feedback">💬 ${esc(e.feedback)}</div>` : ''}
+      ${showOutput ? `<details class="c-out"${e.isError ? ' open' : ''}><summary>Ausgabe</summary><pre>${esc(e.output)}</pre></details>` : ''}`;
+
+    const on = (act, fn) => div.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
+    on('approve', () => answerPermission(e, true));
+    on('deny', () => answerPermission(e, false));
+    on('explain', () => explainTool(e));
+    div.querySelector('details.c-explain')?.addEventListener('toggle', (ev) => { e.explainClosed = !ev.target.open; });
+    on('fb-toggle', () => { e.fbOpen = !e.fbOpen; e.fbFocus = e.fbOpen; renderTool(div, e); });
+    on('fb-cancel', () => { e.fbOpen = false; renderTool(div, e); });
+    on('fb-send', () => sendFeedback(e));
+    const ta = div.querySelector('.c-feedback-form textarea');
+    if (ta) {
+      ta.addEventListener('input', () => { e.fbDraft = ta.value; });
+      ta.addEventListener('focus', () => { e.fbFocus = true; });
+      ta.addEventListener('blur', () => { e.fbFocus = false; });
+      ta.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && ev.ctrlKey) { ev.preventDefault(); sendFeedback(e); }
+        if (ev.key === 'Escape') { ev.stopPropagation(); e.fbOpen = false; renderTool(div, e); }
+      });
+      // Neu-Rendern (z. B. wenn die Erklärung eintrifft) darf das Tippen nicht unterbrechen
+      if (e.fbFocus) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    }
+  }
+
+  async function sendFeedback(e) {
+    const text = String(e.fbDraft || '').trim();
+    if (!text || e.permission?.state !== 'pending') return;
+    e.permission.state = 'feedback';
+    e.feedback = text;
+    e.fbOpen = false;
+    e.fbFocus = false;
+    renderTool(e.el, e);
+    await api.respond(e.repo, e.permission.requestId, { approve: false, feedback: text });
   }
 
   // Lässt Claude den Befehl in einem eigenen, werkzeuglosen Aufruf erklären

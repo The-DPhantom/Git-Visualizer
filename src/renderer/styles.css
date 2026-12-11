@@ -358,12 +358,18 @@ pre.c-add { border-color: #1f5c43; background: #3ecf8e0d; color: #a8f0cf; }
 .c-auth-btn { display: block; margin-top: 8px; }
 
 /* ---------- Befehls-Erklärungen ---------- */
-.c-tool-why { margin-top: 5px; font-size: 12.5px; line-height: 1.45; color: #d4d8e3; padding-left: 8px; border-left: 2px solid #4f9dff66; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; }
 .link-btn:hover { text-decoration: underline; }
-.c-explain-btn { margin-top: 6px; display: block; }
 .c-explain { margin-top: 8px; background: #4f9dff0f; border: 1px solid #4f9dff33; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; }
 .c-explain summary { cursor: pointer; color: var(--accent); font-size: 11.5px; user-select: none; }
-.c-explain-body { margin-top: 4px; line-height: 1.5; max-height: 240px; overflow-y: auto; padding-right: 4px; }
+.c-explain-body { margin-top: 4px; line-height: 1.5; max-height: 240px; overflow-y: auto; padding-right: 4px; color: #d4d8e3; }
+.c-explain-more { display: block; margin-top: 4px; font-size: 12px; }
+.c-explain-more.loading { color: var(--muted); font-style: italic; animation: pulse 1.4s infinite; }
+.c-explain-more.err { color: #ffb3b3; }
+.c-actions { flex-wrap: wrap; }
+.c-actions .btn.active { border-color: var(--accent); background: #4f9dff1f; }
+.c-feedback-form { margin-top: 8px; }
+.c-feedback-form textarea { width: 100%; resize: vertical; min-height: 48px; font-family: inherit; line-height: 1.4; }
+.c-feedback { margin-top: 8px; background: #4f9dff14; border: 1px solid #4f9dff44; border-radius: 6px; padding: 6px 10px; white-space: pre-wrap; font-size: 12.5px; }
 .c-explain.loading { color: var(--muted); font-style: italic; animation: pulse 1.4s infinite; }
 .c-explain.err { background: #ff6b6b0f; border-color: #6b2b33; color: #ffb3b3; }
