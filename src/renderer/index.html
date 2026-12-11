@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <title>Git Branch Viewer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <circle cx="6" cy="5" r="2.4" fill="#4f9dff" />
+        <circle cx="6" cy="19" r="2.4" fill="#4f9dff" />
+        <circle cx="18" cy="9" r="2.4" fill="#f2994a" />
+        <path d="M6 7.4v9.2M6 14c0-3 12-1 12-2.6" stroke="#8b93a7" stroke-width="1.8" fill="none" />
+      </svg>
+      <span>Git Branch Viewer</span>
+    </div>
+
+    <section class="side-section">
+      <header>
+        <h2>Repositories</h2>
+        <div class="side-actions">
+          <button id="btn-add" class="icon-btn" title="Repository hinzufügen">＋</button>
+          <button id="btn-scan" class="icon-btn" title="Ordner nach Repositories durchsuchen">⌕</button>
+        </div>
+      </header>
+      <ul id="repo-list" class="list"></ul>
+      <p id="repo-empty" class="hint hidden">Noch keine Repositories. Füge eins mit <b>＋</b> hinzu oder durchsuche einen Ordner mit <b>⌕</b>.</p>
+    </section>
+
+    <section class="side-section grow">
+      <header>
+        <h2>Branches</h2>
+        <span id="branch-count" class="muted"></span>
+      </header>
+      <input id="branch-filter" class="input" type="search" placeholder="Branches filtern…" />
+      <div id="branch-list" class="list scroll"></div>
+    </section>
+  </aside>
+
+  <main id="main">
+    <div id="toolbar">
+      <div class="repo-title">
+        <h1 id="repo-name">Kein Repository gewählt</h1>
+        <div id="repo-meta" class="muted"></div>
+      </div>
+      <div class="tools">
+        <input id="search" class="input" type="search" placeholder="Commits suchen (Text, Hash, Autor) – Enter" />
+        <label class="toggle" title="Zeigt nur Commits mit Branch/Tag sowie Verzweigungs- und Merge-Punkte">
+          <input type="checkbox" id="opt-simplify" />
+          <span>Nur Struktur</span>
+        </label>
+        <label class="toggle" title="Remote-Branches (z.B. origin/…) einbeziehen">
+          <input type="checkbox" id="opt-remotes" checked />
+          <span>Remotes</span>
+        </label>
+        <select id="opt-limit" class="input select" title="Maximale Anzahl Commits">
+          <option value="300">300</option>
+          <option value="1000" selected>1000</option>
+          <option value="3000">3000</option>
+          <option value="10000">10000</option>
+        </select>
+        <button id="btn-fetch" class="btn" title="git fetch --all --prune">Fetch</button>
+        <button id="btn-refresh" class="btn" title="Neu laden (F5)">⟳</button>
+      </div>
+    </div>
+
+    <div id="content">
+      <div id="graph-wrap">
+        <div id="graph-header">
+          <div class="h-graph">Graph</div>
+          <div class="h-msg">Beschreibung</div>
+          <div class="h-author">Autor</div>
+          <div class="h-date">Datum</div>
+          <div class="h-hash">Commit</div>
+        </div>
+        <div id="viewport">
+          <div id="spacer"></div>
+          <svg id="graph-svg"></svg>
+          <div id="rows"></div>
+        </div>
+        <div id="placeholder" class="placeholder">
+          <div class="ph-inner">
+            <svg viewBox="0 0 120 80" width="160" aria-hidden="true">
+              <path d="M20 10 V70" stroke="#4f9dff" stroke-width="3" fill="none" />
+              <path d="M20 22 C20 38, 60 30, 60 46 V58 C60 66, 20 62, 20 70" stroke="#f2994a" stroke-width="3" fill="none" />
+              <path d="M60 40 C60 30, 100 34, 100 24 V14" stroke="#3ecf8e" stroke-width="3" fill="none" />
+              <circle cx="20" cy="10" r="5" fill="#4f9dff" /><circle cx="20" cy="70" r="5" fill="#4f9dff" />
+              <circle cx="60" cy="46" r="5" fill="#f2994a" /><circle cx="100" cy="14" r="5" fill="#3ecf8e" />
+            </svg>
+            <p id="placeholder-text">Wähle links ein Repository aus oder füge eines hinzu.</p>
+          </div>
+        </div>
+      </div>
+
+      <aside id="details" class="hidden">
+        <div class="details-head">
+          <h3>Commit-Details</h3>
+          <button id="btn-close-details" class="icon-btn" title="Schließen">✕</button>
+        </div>
+        <div id="details-body"></div>
+      </aside>
+    </div>
+
+    <div id="statusbar">
+      <span id="status-left"></span>
+      <span id="status-right" class="muted"></span>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="graph.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

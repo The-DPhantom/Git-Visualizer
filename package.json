@@ -1,0 +1,14 @@
+{
+  "name": "git-branch-viewer",
+  "productName": "Git Branch Viewer",
+  "version": "1.0.0",
+  "description": "Desktop-App, die die Branch-Struktur lokaler Git-Repositories grafisch darstellt",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^31.7.7"
+  }
+}
