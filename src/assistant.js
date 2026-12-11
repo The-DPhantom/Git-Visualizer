@@ -264,7 +264,7 @@ class Session {
 
 function friendlyError(text) {
   if (/authenticat|log ?in|auth login|setup-token/i.test(text)) {
-    return `${text}\n\nMelde dich in einem Terminal mit "claude auth login" bei Claude Code an und versuche es dann erneut.`;
+    return `${text}\n\nMelde dich über den Konto-Knopf oben im Chat (oder „Jetzt anmelden“) bei Claude an und versuche es dann erneut.`;
   }
   return text;
 }
@@ -308,13 +308,93 @@ function explain(repo, tool, input, opts = {}) {
   });
 }
 
+// ---------- Anmeldung bei Claude Code ----------
+function authStatus(opts = {}) {
+  return new Promise((resolve) => {
+    const cmd = opts.command || claudeCommand();
+    execFile(cmd, [...(opts.prefixArgs || []), 'auth', 'status', '--json'], { windowsHide: true, timeout: 30000 }, (err, out) => {
+      if (err && err.code === 'ENOENT') return resolve({ installed: false, loggedIn: false });
+      let s;
+      try { s = JSON.parse(out); } catch { return resolve({ installed: true, loggedIn: false, error: String(err?.message || out || '').trim().slice(0, 300) }); }
+      resolve({
+        installed: true,
+        loggedIn: !!s.loggedIn,
+        email: s.email || null,
+        authMethod: s.authMethod || null,
+        plan: s.subscriptionType || s.planTier || null,
+        expiresAt: s.loginExpiresAt || null,
+      });
+    });
+  });
+}
+
+/** Startet "claude auth login" und meldet Ausgabe, Link und Ergebnis über send(). */
+function createLogin(send, opts, onSuccess) {
+  let proc = null;
+  const emit = (data) => send({ type: 'auth', ...data });
+  return {
+    start(mode = 'claudeai') {
+      if (proc) return;
+      const cmd = opts.command || claudeCommand();
+      const args = [...(opts.prefixArgs || []), 'auth', 'login', mode === 'console' ? '--console' : '--claudeai'];
+      let buf = '';
+      let sentUrl = false;
+      const p = spawn(cmd, args, { windowsHide: true, env: process.env });
+      proc = p;
+      emit({ phase: 'started' });
+      const onOut = (d) => {
+        buf += d;
+        const url = /https:\/\/\S+/.exec(buf)?.[0];
+        if (url && !sentUrl) { sentUrl = true; emit({ phase: 'url', url }); }
+        emit({ phase: 'output', text: String(d) });
+      };
+      p.stdout.on('data', onOut);
+      p.stderr.on('data', onOut);
+      p.on('error', (err) => {
+        if (proc === p) proc = null;
+        emit({ phase: 'done', ok: false, message: err.code === 'ENOENT' ? 'Claude Code ("claude") wurde nicht gefunden.' : err.message });
+      });
+      p.on('exit', async (code, signal) => {
+        if (proc !== p) return;
+        proc = null;
+        const status = await authStatus(opts);
+        const ok = code === 0 && status.loggedIn;
+        if (ok) onSuccess();
+        emit({ phase: 'done', ok, cancelled: !!signal, status, message: ok ? '' : buf.trim().split('\n').slice(-3).join('\n') });
+      });
+    },
+    code(text) {
+      if (proc?.stdin.writable) proc.stdin.write(String(text).trim() + '\n');
+    },
+    cancel() {
+      if (proc) proc.kill();
+    },
+  };
+}
+
+function logout(opts = {}) {
+  return new Promise((resolve) => {
+    const cmd = opts.command || claudeCommand();
+    execFile(cmd, [...(opts.prefixArgs || []), 'auth', 'logout'], { windowsHide: true, timeout: 30000 }, () => resolve(authStatus(opts)));
+  });
+}
+
 function createAssistant(send, opts = {}) {
   const sessions = new Map();
   const get = (repo) => {
     if (!sessions.has(repo)) sessions.set(repo, new Session(repo, send, opts));
     return sessions.get(repo);
   };
+  // Nach einer neuen Anmeldung ruhende Sitzungen beenden, damit sie die neuen
+  // Zugangsdaten laden (der Verlauf bleibt über --resume erhalten).
+  const restartIdle = () => { for (const s of sessions.values()) if (!s.busy) s.stop(); };
+  const login = createLogin(send, opts, restartIdle);
   return {
+    authStatus: () => authStatus(opts),
+    login: (mode) => login.start(mode),
+    loginCode: (code) => login.code(code),
+    loginCancel: () => login.cancel(),
+    logout: async () => { restartIdle(); return logout(opts); },
     prompt: (repo, text) => get(repo).prompt(text),
     respond: (repo, requestId, answer) => get(repo).respond(requestId, answer),
     stop: (repo) => get(repo).stop(),

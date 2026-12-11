@@ -38,7 +38,8 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
   - **Erklärungen**: Unter jedem Befehl steht in einfachen Worten, was er tut und warum die KI ihn braucht. Wartet ein Befehl auf deine Bestätigung, lässt die App ihn zusätzlich automatisch Stück für Stück erklären (Optionen, Schleifen, Auswirkung, rückgängig machbar?). Bei allen anderen Befehlen geht das über „? Was macht das genau?“.
   - Rückfragen der KI erscheinen als Auswahlknöpfe.
   - „ohne Rückfrage“ im Chatkopf führt alles direkt aus (pro Repo, mit Sicherheitsabfrage). ⟲ startet einen neuen Chat, „■ Stopp“ bricht ab.
-  - Voraussetzung: [Claude Code](https://claude.com/claude-code) ist installiert (`claude` im `PATH` oder unter `%USERPROFILE%\.local\bin`) und angemeldet (`claude auth login`).
+  - **Anmeldung in der App**: Der Konto-Knopf 👤 im Chat-Kopf zeigt, ob du bei Claude angemeldet bist (grüner/roter Punkt), mit welchem Konto, Plan und bis wann. Darüber meldest du dich an (Claude-Abo oder API-Konto/Console), wechselst das Konto oder meldest dich ab. Beim Anmelden öffnet sich der Browser; falls nicht, gibt es einen Link und ein Feld für den Code. Bei einem Anmeldefehler im Chat erscheint direkt „Jetzt anmelden“.
+  - Voraussetzung: [Claude Code](https://claude.com/claude-code) ist installiert (`claude` im `PATH` oder unter `%USERPROFILE%\.local\bin`). Anmelden geht in der App oder im Terminal mit `claude auth login`.
 - Ohne den KI-Assistenten ändert die App nichts an deinen Repos – sie liest nur (einzige Ausnahme: der Fetch-Knopf).
 
 ## Starten mit Pfad

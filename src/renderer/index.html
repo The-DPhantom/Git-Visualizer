@@ -115,10 +115,12 @@
             <label class="chat-auto" title="Alle Befehle ohne Rückfrage ausführen">
               <input type="checkbox" id="chat-auto" /> ohne Rückfrage
             </label>
+            <button id="btn-auth" class="icon-btn auth-btn" title="Claude-Konto">👤<span class="auth-dot"></span></button>
             <button id="btn-chat-reset" class="icon-btn" title="Neuer Chat">⟲</button>
             <button id="btn-chat-close" class="icon-btn" title="Schließen (Strg+K)">✕</button>
           </div>
         </div>
+        <div id="auth-panel" class="auth-panel hidden"></div>
         <div id="chat-log">
           <div id="chat-empty" class="chat-empty">
             <p>Gib Befehle oder Aufgaben ein – die KI (Claude Code) führt sie in diesem Repository aus.

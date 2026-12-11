@@ -17,6 +17,130 @@
     return chats.get(repo);
   };
   const currentRepo = () => window.App?.getRepo() || null;
+  const AUTH_ERROR = /authenticat|auth login|setup-token|not logged in|anmelden/i;
+
+  // ---------- Claude-Konto (Anmeldung) ----------
+  const auth = { status: null, login: null, error: '', panelOpen: false };
+  const authBtn = $('btn-auth');
+  const authPanel = $('auth-panel');
+  const dateFmt = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' });
+
+  async function refreshAuth() {
+    try { auth.status = await api.authStatus(); } catch { auth.status = null; }
+    renderAuth();
+  }
+
+  function renderAuth() {
+    const s = auth.status;
+    authBtn.classList.toggle('ok', !!s?.loggedIn);
+    authBtn.classList.toggle('bad', !!s && !s.loggedIn);
+    authBtn.title = s?.loggedIn
+      ? `Bei Claude angemeldet${s.email ? ` als ${s.email}` : ''} – Klick: Konto verwalten`
+      : 'Nicht bei Claude angemeldet – Klick zum Anmelden';
+    authPanel.classList.toggle('hidden', !auth.panelOpen);
+    if (!auth.panelOpen) return;
+
+    const L = auth.login;
+    let html;
+    if (L) {
+      html = `
+        <div class="auth-title">Anmeldung läuft…</div>
+        <p>Im Browser hat sich die Anmeldeseite von Claude geöffnet. Melde dich dort an und bestätige den Zugriff – danach geht es hier automatisch weiter.</p>
+        ${L.url ? `<p><a class="link" href="${esc(L.url)}" target="_blank">Anmeldeseite öffnen</a>, falls sich kein Browser geöffnet hat.</p>` : ''}
+        <p class="muted">Zeigt die Seite einen Code an, füge ihn hier ein:</p>
+        <div class="auth-code-row">
+          <input id="auth-code" class="input" placeholder="Code einfügen" autocomplete="off" />
+          <button class="btn" data-act="code">Code senden</button>
+        </div>
+        <div class="c-actions"><button class="btn" data-act="cancel">Abbrechen</button></div>`;
+    } else if (s && !s.installed) {
+      html = `
+        <div class="auth-title">Claude Code ist nicht installiert</div>
+        <p>Der KI-Assistent braucht Claude Code. Installiere es (<a class="link" href="https://claude.com/claude-code" target="_blank">claude.com/claude-code</a>) und öffne dieses Fenster dann erneut.</p>`;
+    } else if (s?.loggedIn) {
+      const details = [
+        s.email && `als <b>${esc(s.email)}</b>`,
+        s.plan && `Plan: ${esc(String(s.plan).replace(/^./, (c) => c.toUpperCase()))}`,
+        s.authMethod === 'console' || s.authMethod === 'api_key' ? 'API-Konto (Console)' : null,
+        s.expiresAt && `gültig bis ${esc(dateFmt.format(new Date(s.expiresAt)))}`,
+      ].filter(Boolean);
+      html = `
+        <div class="auth-title"><span class="auth-ok">●</span> Bei Claude angemeldet</div>
+        <p>${details.join(' · ')}</p>
+        <div class="c-actions">
+          <button class="btn" data-act="login">Neu anmelden / Konto wechseln</button>
+          <button class="btn" data-act="logout">Abmelden</button>
+        </div>`;
+    } else {
+      html = `
+        <div class="auth-title"><span class="auth-bad">●</span> Nicht bei Claude angemeldet</div>
+        <p>Melde dich an, damit der KI-Assistent arbeiten kann. Es öffnet sich dein Browser mit der Anmeldeseite von Claude.</p>
+        <div class="c-actions">
+          <button class="btn primary" data-act="login">Mit Claude-Abo anmelden</button>
+          <button class="btn" data-act="login-console" title="Abrechnung nach Verbrauch über ein Anthropic-Console-Konto">Mit API-Konto (Console)</button>
+        </div>`;
+    }
+    if (auth.error) html += `<div class="auth-error">${md(auth.error)}</div>`;
+    html += '<button class="icon-btn auth-close" data-act="close" title="Schließen">✕</button>';
+    authPanel.innerHTML = html;
+
+    const on = (act, fn) => authPanel.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
+    on('login', () => startLogin('claudeai'));
+    on('login-console', () => startLogin('console'));
+    on('cancel', () => api.loginCancel());
+    on('close', () => { auth.panelOpen = false; renderAuth(); });
+    on('logout', async () => {
+      if (!window.confirm('Von Claude abmelden? Der KI-Assistent funktioniert dann erst nach erneuter Anmeldung.')) return;
+      auth.status = await api.logout();
+      renderAuth();
+    });
+    const codeInput = authPanel.querySelector('#auth-code');
+    const sendCode = () => {
+      if (!codeInput.value.trim()) return;
+      api.loginCode(codeInput.value);
+      codeInput.value = '';
+      codeInput.placeholder = 'Code gesendet – warte auf Bestätigung…';
+    };
+    on('code', sendCode);
+    codeInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendCode(); });
+  }
+
+  function startLogin(mode) {
+    auth.error = '';
+    auth.login = { mode, url: null };
+    renderAuth();
+    api.login(mode);
+  }
+
+  function openAuth() {
+    openPanel();
+    auth.panelOpen = true;
+    renderAuth();
+    refreshAuth();
+  }
+
+  function onAuthEvent(ev) {
+    if (ev.phase === 'url' && auth.login) auth.login.url = ev.url;
+    if (ev.phase === 'done') {
+      auth.login = null;
+      if (ev.status) auth.status = ev.status;
+      if (ev.ok) {
+        auth.error = '';
+        const repo = currentRepo();
+        if (repo) append(repo, { kind: 'info', text: `Bei Claude angemeldet${ev.status?.email ? ` als ${ev.status.email}` : ''}. Du kannst deine Anfrage jetzt erneut senden.` });
+        setTimeout(() => { auth.panelOpen = false; renderAuth(); }, 2500);
+      } else if (!ev.cancelled) {
+        auth.error = `Anmeldung nicht abgeschlossen.${ev.message ? `\n\n${ev.message}` : ''}`;
+      }
+    }
+    renderAuth();
+  }
+
+  authBtn.addEventListener('click', () => {
+    auth.panelOpen = !auth.panelOpen;
+    renderAuth();
+    if (auth.panelOpen) refreshAuth();
+  });
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || p;
@@ -65,7 +189,16 @@
     div.className = `chat-msg c-${e.kind}`;
     if (e.kind === 'user') div.innerHTML = `<div class="c-bubble">${esc(e.text)}</div>`;
     else if (e.kind === 'text') div.innerHTML = md(e.text);
-    else if (e.kind === 'error') div.innerHTML = `<b>Fehler:</b> ${md(e.message)}`;
+    else if (e.kind === 'error') {
+      div.innerHTML = `<b>Fehler:</b> ${md(e.message)}`;
+      if (AUTH_ERROR.test(e.message)) {
+        const b = document.createElement('button');
+        b.className = 'btn primary c-auth-btn';
+        b.textContent = 'Jetzt anmelden';
+        b.addEventListener('click', () => openAuth());
+        div.appendChild(b);
+      }
+    }
     else if (e.kind === 'info') div.textContent = e.text;
     else if (e.kind === 'tool') renderTool(div, e);
     else if (e.kind === 'question') renderQuestion(div, e);
@@ -224,6 +357,7 @@
   const findTool = (repo, id) => chatOf(repo).entries.find((e) => e.kind === 'tool' && e.id === id);
 
   api.onEvent((ev) => {
+    if (ev.type === 'auth') { onAuthEvent(ev); return; }
     const { repo } = ev;
     const chat = chatOf(repo);
     switch (ev.type) {
@@ -378,4 +512,5 @@
 
   if (localStorage.getItem('chatOpen') === '1') openPanel();
   else updateInput();
+  refreshAuth();
 })();

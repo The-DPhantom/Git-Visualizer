@@ -338,6 +338,25 @@ pre.c-add { border-color: #1f5c43; background: #3ecf8e0d; color: #a8f0cf; }
 #chat-input { flex: 1; resize: none; min-height: 34px; max-height: 160px; line-height: 1.4; font-family: inherit; }
 #chat-send { height: 34px; flex-shrink: 0; }
 
+/* ---------- Claude-Konto ---------- */
+.auth-btn { position: relative; font-size: 13px; }
+.auth-dot { position: absolute; right: 2px; bottom: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 2px var(--bg-2); }
+.auth-btn.ok .auth-dot { background: #3ecf8e; }
+.auth-btn.bad .auth-dot { background: #ff6b6b; }
+.auth-panel {
+  position: relative; margin: 10px 12px 0; padding: 10px 12px; border-radius: 8px;
+  background: var(--bg-3); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.5;
+}
+.auth-panel p { margin: 6px 0; }
+.auth-title { font-weight: 600; font-size: 13px; padding-right: 24px; }
+.auth-ok { color: #3ecf8e; }
+.auth-bad { color: #ff6b6b; }
+.auth-close { position: absolute; top: 6px; right: 6px; }
+.auth-code-row { display: flex; gap: 6px; }
+.auth-code-row .input { flex: 1; min-width: 0; }
+.auth-error { margin-top: 8px; background: #3a1f24; border: 1px solid #6b2b33; border-radius: 6px; padding: 6px 8px; }
+.c-auth-btn { display: block; margin-top: 8px; }
+
 /* ---------- Befehls-Erklärungen ---------- */
 .c-tool-why { margin-top: 5px; font-size: 12.5px; line-height: 1.45; color: #d4d8e3; padding-left: 8px; border-left: 2px solid #4f9dff66; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; }

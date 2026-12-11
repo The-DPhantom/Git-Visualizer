@@ -124,7 +124,12 @@ ipcMain.handle('assistant:respond', (_e, repo, requestId, answer) => assistant.r
 ipcMain.handle('assistant:stop', (_e, repo) => assistant.stop(repo));
 ipcMain.handle('assistant:reset', (_e, repo) => assistant.reset(repo));
 ipcMain.handle('assistant:autoApprove', (_e, repo, on) => assistant.setAutoApprove(repo, on));
-ipcMain.handle('assistant:explain', (_e, repo, tool, input) => assistant.explain(repo, String(tool), input || {}));
+ipcMain.handle('assistant:authStatus', () => assistant.authStatus());
+ipcMain.handle('assistant:login', (_e, mode) => assistant.login(mode === 'console' ? 'console' : 'claudeai'));
+ipcMain.handle('assistant:loginCode', (_e, code) => assistant.loginCode(String(code || '')));
+ipcMain.handle('assistant:loginCancel', () => assistant.loginCancel());
+ipcMain.handle('assistant:logout', () => assistant.logout());
+ipcMain.handle('assistant:explain',(_e, repo, tool, input) => assistant.explain(repo, String(tool), input || {}));
 
 // ---------- IPC ----------
 // Pfade aus der Kommandozeile (z.B. "Git Branch Viewer.exe C:\code\projekt") übernehmen
