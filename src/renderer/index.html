@@ -68,6 +68,7 @@
         </select>
         <button id="btn-fetch" class="btn" title="git fetch --all --prune">Fetch</button>
         <button id="btn-refresh" class="btn" title="Neu laden (F5)">⟳</button>
+        <button id="btn-chat" class="btn chat-toggle" title="KI-Assistent: Befehle im Repository ausführen (Strg+K)">✦ KI</button>
       </div>
     </div>
 
@@ -106,6 +107,36 @@
         </div>
         <div id="details-body"></div>
       </aside>
+
+      <aside id="chat" class="hidden">
+        <div class="details-head">
+          <h3>✦ KI-Assistent <span id="chat-repo" class="muted"></span></h3>
+          <div class="side-actions">
+            <label class="chat-auto" title="Alle Befehle ohne Rückfrage ausführen">
+              <input type="checkbox" id="chat-auto" /> ohne Rückfrage
+            </label>
+            <button id="btn-chat-reset" class="icon-btn" title="Neuer Chat">⟲</button>
+            <button id="btn-chat-close" class="icon-btn" title="Schließen (Strg+K)">✕</button>
+          </div>
+        </div>
+        <div id="chat-log">
+          <div id="chat-empty" class="chat-empty">
+            <p>Gib Befehle oder Aufgaben ein – die KI (Claude Code) führt sie in diesem Repository aus.
+              Lesende Git-Befehle laufen sofort, alles andere musst du bestätigen.</p>
+            <div class="chat-suggest">
+              <button class="d-chip" data-prompt="Zeig mir den aktuellen Status und was noch nicht committet ist.">Status</button>
+              <button class="d-chip" data-prompt="Fasse die letzten 10 Commits kurz zusammen.">Letzte Commits</button>
+              <button class="d-chip" data-prompt="Welche Branches sind schon in main gemergt und können weg?">Gemergte Branches</button>
+              <button class="d-chip" data-prompt="Lege einen neuen Branch an: …">Neuer Branch…</button>
+              <button class="d-chip" data-prompt="Committe alle Änderungen mit einer passenden Nachricht.">Alles committen</button>
+            </div>
+          </div>
+        </div>
+        <div class="chat-input-row">
+          <textarea id="chat-input" class="input" rows="1"></textarea>
+          <button id="chat-send" class="btn primary">Senden</button>
+        </div>
+      </aside>
     </div>
 
     <div id="statusbar">
@@ -118,5 +149,6 @@
 
   <script src="graph.js"></script>
   <script src="app.js"></script>
+  <script src="chat.js"></script>
 </body>
 </html>

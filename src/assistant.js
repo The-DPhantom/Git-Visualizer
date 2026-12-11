@@ -1,0 +1,287 @@
+'use strict';
+
+// KI-Assistent: steuert pro Repository eine Claude-Code-Sitzung ("claude" CLI)
+// über das stream-json-Protokoll. Werkzeugaufrufe, die eine Erlaubnis brauchen,
+// landen hier (can_use_tool) und werden – außer reinen Lesebefehlen – dem
+// Nutzer im Chat zur Bestätigung vorgelegt.
+
+const { spawn, execFile } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const TOOLS = ['Bash', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'AskUserQuestion'];
+const AUTO_TOOLS = new Set(['Read', 'Glob', 'Grep']);
+
+// ---------- Lesende Befehle erkennen ----------
+const READONLY_GIT = new Set([
+  'status', 'log', 'show', 'diff', 'shortlog', 'describe', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree',
+  'blame', 'merge-base', 'cat-file', 'for-each-ref', 'show-ref', 'count-objects', 'grep', 'whatchanged', 'name-rev', 'version', 'help',
+]);
+
+function isReadOnlyGit(cmd) {
+  const c = cmd.trim();
+  // Verkettung, Umleitung, Subshells -> immer nachfragen
+  if (/[;&|<>`]|\$\(|\r|\n/.test(c)) return false;
+  const tokens = c.split(/\s+/);
+  if (tokens[0] !== 'git') return false;
+  let i = 1;
+  // globale Optionen wie "-C pfad" oder "--no-pager" überspringen
+  // ("-c key=value" kann z. B. einen Pager/Programm setzen -> nachfragen)
+  while (tokens[i] && tokens[i].startsWith('-')) {
+    if (tokens[i] === '-c' || tokens[i].startsWith('--config-env') || tokens[i].startsWith('--exec-path')) return false;
+    if (tokens[i] === '-C') i++;
+    i++;
+  }
+  const sub = tokens[i];
+  const rest = tokens.slice(i + 1);
+  if (!sub) return true;
+  if (READONLY_GIT.has(sub)) return !rest.some((t) => /^(--output|-O|--open-files-in-pager|--ext-diff)/.test(t));
+  if (sub === 'branch') {
+    const flags = rest.filter((t) => t.startsWith('-'));
+    const okFlag = /^(-a|-r|-v|-vv|--all|--remotes|--list|-l|--merged|--no-merged|--contains|--no-contains|--points-at|--show-current|--sort=.*|--format=.*|--color.*|--no-color)$/;
+    if (!flags.every((t) => okFlag.test(t))) return false;
+    // "git branch name" würde einen Branch anlegen – Argumente nur mit Filter-Optionen
+    const hasArgs = rest.some((t) => !t.startsWith('-'));
+    return !hasArgs || flags.some((t) => /^(--list|-l|--merged|--no-merged|--contains|--no-contains|--points-at)$/.test(t));
+  }
+  if (sub === 'tag') return rest.length === 0 || rest.every((t) => /^(-l|--list|-n\d*|--contains|--sort=.*)$/.test(t));
+  if (sub === 'remote') return rest.length === 0 || (rest.length === 1 && rest[0] === '-v') || rest[0] === 'show' || rest[0] === 'get-url';
+  if (sub === 'stash') return rest[0] === 'list' || rest[0] === 'show';
+  if (sub === 'reflog') return !['expire', 'delete'].includes(rest[0]);
+  if (sub === 'config') return rest.some((t) => ['--get', '--get-all', '--list', '-l', '--get-regexp'].includes(t));
+  if (sub === 'worktree') return rest[0] === 'list';
+  return false;
+}
+
+function needsConfirmation(toolName, input) {
+  if (AUTO_TOOLS.has(toolName)) return false;
+  if (toolName === 'Bash') return !isReadOnlyGit(String(input?.command || ''));
+  return true;
+}
+
+// ---------- claude finden ----------
+function claudeCommand() {
+  const local = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
+  return fs.existsSync(local) ? local : 'claude';
+}
+
+function gitVersion(cwd) {
+  return new Promise((resolve) => {
+    execFile('git', ['--version'], { cwd, windowsHide: true }, (err, out) => resolve(err ? '' : out.trim()));
+  });
+}
+
+function systemPrompt(repo, gitVer) {
+  return [
+    'Du bist der KI-Assistent der Desktop-App "Git Branch Viewer".',
+    `Arbeitsverzeichnis ist das Git-Repository ${repo}. Der Nutzer gibt dir Befehle oder Aufgaben (meist auf Deutsch), die du in diesem Repository ausführst.`,
+    'Führe Git- und Shell-Befehle mit dem Bash-Werkzeug aus, statt sie nur vorzuschlagen. Jeder Befehl, der etwas verändert, wird dem Nutzer vor der Ausführung zur Bestätigung angezeigt – frag deshalb nicht zusätzlich im Text um Erlaubnis.',
+    'Wird ein Werkzeugaufruf abgelehnt, versuche ihn nicht erneut, sondern frag kurz nach, wie es weitergehen soll.',
+    'Destruktive Befehle (reset --hard, push --force, clean, Branch löschen, Historie umschreiben) nur, wenn der Nutzer das ausdrücklich will; weise auf das Risiko hin.',
+    'Für Rückfragen mit festen Antwortmöglichkeiten nutze das Werkzeug AskUserQuestion.',
+    'Antworte knapp, auf Deutsch, mit kurzem Ergebnis statt langer Erklärungen. Der Commit-Graph der App aktualisiert sich nach jeder Antwort automatisch.',
+    gitVer ? `Installierte Git-Version: ${gitVer}. Nutze nur Befehle, die diese Version kennt (vor 2.23 gibt es z. B. kein "git switch"/"git restore" – dann "git checkout").` : '',
+  ].filter(Boolean).join('\n');
+}
+
+// ---------- Sitzungen ----------
+class Session {
+  constructor(repo, send, opts = {}) {
+    this.repo = repo;
+    this.opts = opts;
+    this.send = (type, data = {}) => send({ repo, type, ...data });
+    this.proc = null;
+    this.sessionId = null;
+    this.buf = '';
+    this.pending = new Map(); // request_id -> { tool, input }
+    this.busy = false;
+    this.autoApprove = false;
+    this.stopping = false;
+  }
+
+  async start() {
+    const gitVer = await gitVersion(this.repo);
+    const args = [
+      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+      '--permission-prompt-tool', 'stdio',
+      '--tools', TOOLS.join(','),
+      '--append-system-prompt', systemPrompt(this.repo, gitVer),
+    ];
+    if (this.sessionId) args.push('--resume', this.sessionId);
+
+    this.buf = '';
+    this.stopping = false;
+    const cmd = this.opts.command || claudeCommand();
+    const proc = spawn(cmd, [...(this.opts.prefixArgs || []), ...args], { cwd: this.repo, windowsHide: true, env: process.env });
+    this.proc = proc;
+    let stderr = '';
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (d) => this.onData(d));
+    proc.stderr.on('data', (d) => { stderr += d; });
+    proc.on('error', (err) => {
+      this.send('error', {
+        message: err.code === 'ENOENT'
+          ? 'Das Programm "claude" (Claude Code) wurde nicht gefunden. Installiere Claude Code und melde dich mit "claude auth login" an.'
+          : `Claude Code konnte nicht gestartet werden: ${err.message}`,
+      });
+    });
+    proc.on('exit', (code) => {
+      if (this.proc !== proc) return;
+      this.proc = null;
+      this.denyAllPending();
+      if (this.busy) {
+        this.busy = false;
+        if (!this.stopping) {
+          this.send('error', { message: `Claude Code wurde beendet (Code ${code}). ${stderr.trim().slice(-600)}`.trim() });
+        }
+        this.send('done', { stopped: this.stopping });
+      }
+    });
+  }
+
+  write(obj) {
+    if (this.proc?.stdin.writable) this.proc.stdin.write(JSON.stringify(obj) + '\n');
+  }
+
+  async prompt(text) {
+    if (this.busy) throw new Error('Der Assistent arbeitet noch.');
+    if (!this.proc) await this.start();
+    this.busy = true;
+    this.send('busy');
+    this.write({ type: 'user', message: { role: 'user', content: text } });
+  }
+
+  onData(chunk) {
+    this.buf += chunk;
+    let i;
+    while ((i = this.buf.indexOf('\n')) >= 0) {
+      const line = this.buf.slice(0, i).trim();
+      this.buf = this.buf.slice(i + 1);
+      if (!line) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      this.handle(msg);
+    }
+  }
+
+  handle(msg) {
+    switch (msg.type) {
+      case 'system':
+        if (msg.subtype === 'init' && msg.session_id) this.sessionId = msg.session_id;
+        break;
+      case 'assistant':
+        for (const block of msg.message?.content || []) {
+          if (block.type === 'text' && block.text.trim()) this.send('text', { text: block.text });
+          if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
+            this.send('tool', { id: block.id, name: block.name, input: block.input });
+          }
+        }
+        break;
+      case 'user':
+        for (const block of Array.isArray(msg.message?.content) ? msg.message.content : []) {
+          if (block.type !== 'tool_result') continue;
+          const content = Array.isArray(block.content)
+            ? block.content.map((c) => c.text || '').join('\n')
+            : String(block.content ?? '');
+          this.send('toolResult', { id: block.tool_use_id, output: content.slice(0, 20000), isError: !!block.is_error });
+        }
+        break;
+      case 'result':
+        this.busy = false;
+        if (msg.is_error && msg.result) this.send('error', { message: friendlyError(msg.result) });
+        this.send('done', { cost: msg.total_cost_usd, turns: msg.num_turns });
+        break;
+      case 'control_request':
+        this.onControlRequest(msg);
+        break;
+      default:
+        break;
+    }
+  }
+
+  onControlRequest(msg) {
+    const req = msg.request || {};
+    if (req.subtype !== 'can_use_tool') {
+      this.write({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error: `Nicht unterstützt: ${req.subtype}` } });
+      return;
+    }
+    const tool = req.tool_name;
+    const input = req.input || {};
+    if (tool === 'AskUserQuestion') {
+      this.pending.set(msg.request_id, { tool, input });
+      this.send('question', { requestId: msg.request_id, questions: input.questions || [] });
+      return;
+    }
+    if (this.autoApprove || !needsConfirmation(tool, input)) {
+      this.allow(msg.request_id, input);
+      return;
+    }
+    this.pending.set(msg.request_id, { tool, input });
+    this.send('permission', { requestId: msg.request_id, tool, input, toolUseId: req.tool_use_id });
+  }
+
+  allow(requestId, input) {
+    this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { behavior: 'allow', updatedInput: input } } });
+  }
+
+  deny(requestId, message) {
+    this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { behavior: 'deny', message } } });
+  }
+
+  respond(requestId, { approve, answers }) {
+    const p = this.pending.get(requestId);
+    if (!p) return false;
+    this.pending.delete(requestId);
+    if (p.tool === 'AskUserQuestion') {
+      if (answers) this.allow(requestId, { ...p.input, answers });
+      else this.deny(requestId, 'Der Nutzer hat die Frage nicht beantwortet.');
+    } else if (approve) {
+      this.allow(requestId, p.input);
+    } else {
+      this.deny(requestId, 'Der Nutzer hat diese Aktion abgelehnt.');
+    }
+    return true;
+  }
+
+  denyAllPending() {
+    for (const id of this.pending.keys()) this.send('permissionClosed', { requestId: id });
+    this.pending.clear();
+  }
+
+  stop() {
+    if (!this.proc) return;
+    this.stopping = true;
+    this.proc.kill();
+  }
+
+  reset() {
+    this.stop();
+    this.sessionId = null;
+  }
+}
+
+function friendlyError(text) {
+  if (/authenticat|log ?in|auth login|setup-token/i.test(text)) {
+    return `${text}\n\nMelde dich in einem Terminal mit "claude auth login" bei Claude Code an und versuche es dann erneut.`;
+  }
+  return text;
+}
+
+function createAssistant(send, opts = {}) {
+  const sessions = new Map();
+  const get = (repo) => {
+    if (!sessions.has(repo)) sessions.set(repo, new Session(repo, send, opts));
+    return sessions.get(repo);
+  };
+  return {
+    prompt: (repo, text) => get(repo).prompt(text),
+    respond: (repo, requestId, answer) => get(repo).respond(requestId, answer),
+    stop: (repo) => get(repo).stop(),
+    reset: (repo) => get(repo).reset(),
+    setAutoApprove: (repo, on) => { get(repo).autoApprove = !!on; },
+    disposeAll: () => { for (const s of sessions.values()) s.stop(); },
+  };
+}
+
+module.exports = { createAssistant, isReadOnlyGit };

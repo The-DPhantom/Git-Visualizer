@@ -121,6 +121,7 @@
     els.details.classList.add('hidden');
     els.statusLeft.textContent = '';
     els.statusRight.textContent = '';
+    window.dispatchEvent(new Event('repo-changed'));
   }
 
   async function openRepo(repo) {
@@ -130,9 +131,11 @@
       els.details.classList.add('hidden');
       els.viewport.scrollTop = 0;
     }
+    const changed = state.repo !== repo;
     state.repo = repo;
     renderRepos();
     window.api.setLastRepo(repo);
+    if (changed) window.dispatchEvent(new Event('repo-changed'));
     await loadGraph();
   }
 
@@ -729,7 +732,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); loadGraph(); return; }
     if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); els.search.focus(); els.search.select(); return; }
-    if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'SELECT') return;
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
     if (!state.data) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); selectRow(Math.min(state.selected + 1, state.data.commits.length - 1)); }
     if (e.key === 'ArrowUp') { e.preventDefault(); selectRow(Math.max(state.selected - 1, 0)); }
@@ -741,6 +744,12 @@
   window.api.onFocus(() => {
     if (state.repo && Date.now() - state.lastLoad > 4000) loadGraph({ silent: true });
   });
+
+  // Schnittstelle für den KI-Chat (chat.js)
+  window.App = {
+    getRepo: () => state.repo,
+    reload: () => loadGraph({ silent: true }),
+  };
 
   // ---------- Start ----------
   (async () => {

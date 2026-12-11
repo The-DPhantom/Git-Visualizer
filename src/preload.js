@@ -13,4 +13,12 @@ contextBridge.exposeInMainWorld('api', {
   commit: (repo, hash) => ipcRenderer.invoke('repo:commit', repo, hash),
   fetch: (repo) => ipcRenderer.invoke('repo:fetch', repo),
   onFocus: (cb) => ipcRenderer.on('window-focus', () => cb()),
+  assistant: {
+    prompt: (repo, text) => ipcRenderer.invoke('assistant:prompt', repo, text),
+    respond: (repo, requestId, answer) => ipcRenderer.invoke('assistant:respond', repo, requestId, answer),
+    stop: (repo) => ipcRenderer.invoke('assistant:stop', repo),
+    reset: (repo) => ipcRenderer.invoke('assistant:reset', repo),
+    setAutoApprove: (repo, on) => ipcRenderer.invoke('assistant:autoApprove', repo, on),
+    onEvent: (cb) => ipcRenderer.on('assistant:event', (_e, ev) => cb(ev)),
+  },
 });

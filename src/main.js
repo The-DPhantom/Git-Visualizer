@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
+const { createAssistant } = require('./assistant');
 
 const FIELD = '\x1f';
 const RECORD = '\x1e';
@@ -111,6 +112,18 @@ function createWindow() {
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => assistant.disposeAll());
+
+// ---------- KI-Assistent ----------
+const assistant = createAssistant((event) => {
+  if (win && !win.isDestroyed()) win.webContents.send('assistant:event', event);
+});
+
+ipcMain.handle('assistant:prompt', (_e, repo, text) => assistant.prompt(repo, String(text)));
+ipcMain.handle('assistant:respond', (_e, repo, requestId, answer) => assistant.respond(repo, requestId, answer || {}));
+ipcMain.handle('assistant:stop', (_e, repo) => assistant.stop(repo));
+ipcMain.handle('assistant:reset', (_e, repo) => assistant.reset(repo));
+ipcMain.handle('assistant:autoApprove', (_e, repo, on) => assistant.setAutoApprove(repo, on));
 
 // ---------- IPC ----------
 // Pfade aus der Kommandozeile (z.B. "Git Branch Viewer.exe C:\code\projekt") übernehmen

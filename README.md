@@ -32,7 +32,13 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
 - **Branch-Fokus**: Klick auf einen Branch in der Liste oder auf sein Label im Graphen. Alle Commits, die zum Branch gehören, werden kräftig gezeigt. An seiner Spitze erscheint eine gestrichelte Trennlinie mit „Ende von main · Datum des letzten Commits“. Alles darüber, was nicht im Branch enthalten ist, wird abgedunkelt und schraffiert („▲ n nicht enthalten“). Erneut klicken, ✕ oder Esc hebt den Fokus auf.
 - **Commit-Details**: Nachricht, Autor, Eltern, „Enthalten in Branches“, geänderte Dateien.
 - **Suche** (Strg+F, Enter = nächster Treffer), **Fetch**-Knopf, **F5** zum Neuladen; beim Zurückkehren ins Fenster wird automatisch aktualisiert.
-- Die App ändert nichts an deinen Repos – sie liest nur (einzige Ausnahme: der Fetch-Knopf).
+- **KI-Assistent** (Knopf **✦ KI** oder `Strg+K`): Chat, in dem du Befehle oder Aufgaben eingibst („lege Branch feature/x an“, „committe alles mit passender Nachricht“, „welche Branches sind schon gemergt?“). Claude Code führt sie im gewählten Repository aus, der Graph aktualisiert sich danach automatisch.
+  - Lesende Git-Befehle (`status`, `log`, `diff`, `show`, `branch -a` …) und das Lesen von Dateien laufen sofort.
+  - Alles andere (commit, push, checkout, reset, Dateiänderungen …) erscheint als Karte mit **Ausführen**/**Ablehnen**. Bei Dateiänderungen siehst du vorher den Diff.
+  - Rückfragen der KI erscheinen als Auswahlknöpfe.
+  - „ohne Rückfrage“ im Chatkopf führt alles direkt aus (pro Repo, mit Sicherheitsabfrage). ⟲ startet einen neuen Chat, „■ Stopp“ bricht ab.
+  - Voraussetzung: [Claude Code](https://claude.com/claude-code) ist installiert (`claude` im `PATH` oder unter `%USERPROFILE%\.local\bin`) und angemeldet (`claude auth login`).
+- Ohne den KI-Assistenten ändert die App nichts an deinen Repos – sie liest nur (einzige Ausnahme: der Fetch-Knopf).
 
 ## Starten mit Pfad
 
