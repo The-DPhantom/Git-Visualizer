@@ -8,6 +8,7 @@
   const GRAPH_PAD = 10;
   const MAX_LANES = 40;
   const OVERSCAN = 15;
+  const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
   const { computeLayout, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
@@ -259,6 +260,9 @@
     if (b.ahead) badges.push(`<span class="badge ahead" title="${b.ahead} Commit(s) vor ${esc(b.upstream)}">↑${b.ahead}</span>`);
     if (b.behind) badges.push(`<span class="badge behind" title="${b.behind} Commit(s) hinter ${esc(b.upstream)}">↓${b.behind}</span>`);
     if (b.gone) badges.push('<span class="badge gone" title="Upstream-Branch existiert nicht mehr">gelöscht</span>');
+    if (state.highlight?.continuedKeys.has(plainName(b))) {
+      badges.push(`<span class="badge cont" title="Baut auf ${esc(state.highlight.name)} auf – führt ihn weiter">↗ führt fort</span>`);
+    }
     div.title = `${b.name}\nLetzter Commit: ${dtf.format(b.date)}${b.upstream ? `\nUpstream: ${b.upstream}` : ''}\n\nKlick: Branch fokussieren (zeigt, bis wohin er reicht) · erneut klicken zum Aufheben`;
     const fork = state.forks.get(b.name);
     let forkLine = '';
@@ -320,7 +324,36 @@
     const tipRow = state.rowByHash.get(b.hash);
     let beyond = 0;
     if (tipRow != null) for (let i = 0; i < tipRow; i++) if (!set.has(commits[i].hash)) beyond++;
-    return { name: b.name, set, tipRow, beyond, time: tipRow != null ? commits[tipRow].time : b.date };
+
+    // Fortsetzung: neuere Commits, die auf der Spitze aufbauen (Nachfahren).
+    // Kinder stehen in --date-order immer über ihren Eltern, daher von unten nach oben.
+    const cont = new Set();
+    if (tipRow != null) {
+      for (let i = tipRow - 1; i >= 0; i--) {
+        const c = commits[i];
+        if (c.parents.some((p) => p === b.hash || cont.has(p))) cont.add(c.hash);
+      }
+    }
+    // Branches, deren Spitze in der Fortsetzung liegt (lokal + Remote zusammengefasst)
+    const continuedBy = new Map();
+    if (cont.size) {
+      const shown = state.data.branches.filter((x) => (els.remotes.checked || !x.remote) && cont.has(x.hash));
+      for (const x of shown) {
+        const key = plainName(x);
+        if (key === plainName(b)) continue;
+        const prev = continuedBy.get(key);
+        if (prev && (prev.remote ? x.remote : true)) continue; // lokalen Namen bevorzugen
+        let added = 0;
+        for (const h of ancestors(commits, x.hash)) if (cont.has(h)) added++;
+        continuedBy.set(key, { name: x.name, hash: x.hash, remote: x.remote, added });
+      }
+    }
+    return {
+      name: b.name, set, tipRow, beyond, cont,
+      continuedBy: [...continuedBy.values()].sort((p, q) => q.added - p.added),
+      continuedKeys: new Set(continuedBy.keys()),
+      time: tipRow != null ? commits[tipRow].time : b.date,
+    };
   }
 
   function toggleHighlight(b, { jump = false } = {}) {
@@ -343,7 +376,11 @@
   function updateFocusStatus() {
     const h = state.highlight;
     if (!h) return;
-    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)}) · ${h.beyond} neuere Commit${h.beyond === 1 ? '' : 's'} nicht enthalten · Esc zum Aufheben`;
+    const other = h.beyond - h.cont.size;
+    const contText = h.continuedBy.length
+      ? ` · weitergeführt in ${h.continuedBy.map((c) => `${c.name} (+${c.added})`).join(', ')}`
+      : h.cont.size ? ` · ${h.cont.size} Commit${h.cont.size === 1 ? '' : 's'} bauen darauf auf` : '';
+    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} andere neuere Commit${other === 1 ? '' : 's'} · Esc zum Aufheben`;
   }
 
   /** Trennlinie an der Spitze des fokussierten Branches. */
@@ -355,15 +392,28 @@
     el.className = 'focus-end';
     el.style.top = `${h.tipRow * ROW_H}px`;
     el.style.setProperty('--fc', color);
+    const other = h.beyond - h.cont.size;
+    let contLabel = '';
+    if (h.continuedBy.length) {
+      const [first, ...rest] = h.continuedBy;
+      contLabel = `<span class="fl-cont" data-jump="${esc(first.hash)}" title="Weitergeführt in: ${esc(h.continuedBy.map((c) => `${c.name} (+${c.added} Commits)`).join(', '))} – Klick springt zur Spitze">↗ weiter in <b>${esc(first.name)}</b> +${first.added}${rest.length ? ` · +${rest.length} weitere` : ''}</span>`;
+    } else if (h.cont.size) {
+      contLabel = `<span class="fl-cont">↗ ${h.cont.size} Commit${h.cont.size === 1 ? '' : 's'} bauen darauf auf</span>`;
+    }
     el.innerHTML = `
       <div class="focus-line"></div>
-      <span class="focus-label" title="Darüber: ${h.beyond} Commit(s), die nicht in ${esc(h.name)} enthalten sind">
-        ${h.beyond ? `<span class="fl-up">▲ ${h.beyond} nicht enthalten</span>` : ''}
+      <span class="focus-label" title="Darüber: ${h.cont.size} Commit(s) bauen auf ${esc(h.name)} auf, ${other} weitere sind nicht enthalten">
+        ${contLabel}
+        ${other ? `<span class="fl-up">▲ ${other} nicht enthalten</span>` : ''}
         <span class="fl-down">▼ Ende von <b>${esc(h.name)}</b> · ${esc(dtf.format(h.time))} (${esc(relTime(h.time))})</span>
         <button class="focus-close" title="Fokus aufheben (Esc)">✕</button></span>`;
     el.querySelector('.focus-close').addEventListener('click', (e) => {
       e.stopPropagation();
       clearHighlight();
+    });
+    el.querySelector('.fl-cont[data-jump]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      jumpToCommit(e.currentTarget.dataset.jump);
     });
     return el;
   }
@@ -397,8 +447,10 @@
     const gw = graphWidth();
     const maxX = gw - GRAPH_PAD / 2;
     const hl = state.highlight?.set;
-    // Eine Linie gehört zum fokussierten Branch, wenn einer ihrer Kind-Commits dazugehört
-    const outOfFocus = (froms) => hl && !(froms || []).some((f) => hl.has(d.commits[f].hash));
+    const cont = state.highlight?.cont;
+    const inFocus = (hash) => hl.has(hash) || cont.has(hash);
+    // Eine Linie gehört zum fokussierten Branch (oder seiner Fortsetzung), wenn einer ihrer Kind-Commits dazugehört
+    const outOfFocus = (froms) => hl && !(froms || []).some((f) => inFocus(d.commits[f].hash));
 
     // --- Linien, je Farbe zu einem Pfad gebündelt ---
     const byColor = new Map();
@@ -435,7 +487,9 @@
       if (x > maxX) continue;
       const y = yOf(i);
       const col = colorOf(r.color);
-      const op = hl && !hl.has(c.hash) ? ' opacity="0.3"' : '';
+      const op = hl && !inFocus(c.hash) ? ' opacity="0.3"' : '';
+      // Fortsetzung des fokussierten Branches: farbiger Ring
+      if (cont?.has(c.hash)) svg += `<circle cx="${x}" cy="${y}" r="8.5" fill="${CONT_COLOR}" fill-opacity="0.18" stroke="${CONT_COLOR}" stroke-width="1.8"/>`;
       const isHead = c.refs.some((x) => x.type === 'head');
       if (isHead) svg += `<circle cx="${x}" cy="${y}" r="8.5" fill="none" stroke="#ffffff" stroke-width="1.5"${op}/>`;
       if (r.merge) svg += `<circle cx="${x}" cy="${y}" r="4.5" fill="#0f1117" stroke="${col}" stroke-width="2.2"${op}/>`;
@@ -467,7 +521,8 @@
     if (i === state.selected) cls += ' selected';
     if (r.merge) cls += ' merge';
     const hl = state.highlight;
-    if (hl && !hl.set.has(c.hash)) cls += hl.tipRow != null && i < hl.tipRow ? ' dim beyond' : ' dim';
+    if (hl?.cont.has(c.hash)) cls += ' continued';
+    else if (hl && !hl.set.has(c.hash)) cls += hl.tipRow != null && i < hl.tipRow ? ' dim beyond' : ' dim';
     if (hl && i === hl.tipRow) cls += ' focus-tip';
     if (state.matches?.has(i)) cls += ' match';
     div.className = cls;

@@ -237,6 +237,23 @@ button { font: inherit; color: inherit; }
   width: 16px; height: 16px; line-height: 16px; padding: 0; color: #0f1117;
 }
 .focus-close:hover { background: #0f111766; }
+/* Fortsetzung: Commits/Branches, die auf dem fokussierten Branch aufbauen */
+.row.continued {
+  background: linear-gradient(90deg, #e879f926, #e879f90a 60%, transparent);
+  box-shadow: inset 3px 0 0 #e879f9;
+}
+.row.continued.selected { background: linear-gradient(90deg, #e879f940, #4f9dff22 60%, #4f9dff22); }
+.focus-label { max-width: calc(100% - 24px); }
+.focus-label > span { min-width: 0; }
+.focus-label > .fl-cont, .focus-label > .fl-down { display: block; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
+.focus-label > .fl-cont { flex-shrink: 1; }
+.focus-label > .fl-down { flex-shrink: 4; }
+.focus-label > .fl-up { flex-shrink: 0; }
+.fl-cont { color: #fbe4ff; background: #6b2a73; font-weight: 500; border-right: 1px solid #e879f966; }
+.fl-cont b { font-weight: 700; margin: 0 3px; color: #fff; }
+.fl-cont[data-jump] { cursor: pointer; }
+.fl-cont[data-jump]:hover { background: #82338c; }
+.badge.cont { color: #f5b8ff; background: #e879f922; border: 1px solid #e879f955; }
 .ref[data-focus] { cursor: pointer; }
 .ref[data-focus]:hover { filter: brightness(1.15); }
 
