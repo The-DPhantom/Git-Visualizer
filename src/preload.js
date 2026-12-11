@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   openFolder: (repo) => ipcRenderer.invoke('repo:open-folder', repo),
   graph: (repo, opts) => ipcRenderer.invoke('repo:graph', repo, opts),
   commit: (repo, hash) => ipcRenderer.invoke('repo:commit', repo, hash),
+  compare: (repo, a, b) => ipcRenderer.invoke('repo:compare', repo, a, b),
   fetch: (repo) => ipcRenderer.invoke('repo:fetch', repo),
   onFocus: (cb) => ipcRenderer.on('window-focus', () => cb()),
   assistant: {

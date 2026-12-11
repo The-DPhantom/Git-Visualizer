@@ -165,6 +165,12 @@
       state.forks = forks;
       state.forkPoints = forkPoints;
       state.totalCommits = data.commits.length;
+      // Leere Commits/Merges: gleicher Dateistand wie ein Elternteil (vor dem Vereinfachen bestimmen)
+      const treeOf = new Map(data.commits.map((c) => [c.hash, c.tree]));
+      for (const c of data.commits) {
+        const same = c.parents.find((p) => treeOf.get(p) === c.tree);
+        if (same) c.emptyOf = same;
+      }
       if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set(forkPoints.keys()));
 
       state.data = data;
@@ -348,8 +354,19 @@
         continuedBy.set(key, { name: x.name, hash: x.hash, remote: x.remote, added });
       }
     }
+    // Inhaltlich enthalten: neuere Commits, die nichts Neues bringen (z.B. leere Merges
+    // nach einem GitHub-PR) und deren Eltern alle schon im Branch stecken.
+    const equiv = new Set();
+    if (tipRow != null) {
+      const ok = (p) => set.has(p) || equiv.has(p);
+      for (let i = tipRow - 1; i >= 0; i--) {
+        const c = commits[i];
+        if (set.has(c.hash) || cont.has(c.hash)) continue;
+        if (c.emptyOf && c.parents.length && c.parents.every(ok)) equiv.add(c.hash);
+      }
+    }
     return {
-      name: b.name, set, tipRow, beyond, cont,
+      name: b.name, set, tipRow, beyond, cont, equiv,
       continuedBy: [...continuedBy.values()].sort((p, q) => q.added - p.added),
       continuedKeys: new Set(continuedBy.keys()),
       time: tipRow != null ? commits[tipRow].time : b.date,
@@ -376,11 +393,18 @@
   function updateFocusStatus() {
     const h = state.highlight;
     if (!h) return;
-    const other = h.beyond - h.cont.size;
+    const other = h.beyond - h.cont.size - h.equiv.size;
+    const equivText = h.equiv.size ? ` · ${equivLabel(h)} (inhaltlich enthalten)` : '';
     const contText = h.continuedBy.length
       ? ` · weitergeführt in ${h.continuedBy.map((c) => `${c.name} (+${c.added})`).join(', ')}`
       : h.cont.size ? ` · ${h.cont.size} Commit${h.cont.size === 1 ? '' : 's'} bauen darauf auf` : '';
-    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} andere neuere Commit${other === 1 ? '' : 's'} · Esc zum Aufheben`;
+    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} andere neuere Commit${other === 1 ? '' : 's'}${equivText} · Esc zum Aufheben`;
+  }
+
+  function equivLabel(h) {
+    const n = h.equiv.size;
+    const merges = [...h.equiv].every((x) => state.data.commits[state.rowByHash.get(x)]?.parents.length > 1);
+    return merges ? `${n} leere${n === 1 ? 'r' : ''} Merge${n === 1 ? '' : 's'}` : `${n} leere${n === 1 ? 'r' : ''} Commit${n === 1 ? '' : 's'}`;
   }
 
   /** Trennlinie an der Spitze des fokussierten Branches. */
@@ -392,7 +416,7 @@
     el.className = 'focus-end';
     el.style.top = `${h.tipRow * ROW_H}px`;
     el.style.setProperty('--fc', color);
-    const other = h.beyond - h.cont.size;
+    const other = h.beyond - h.cont.size - h.equiv.size;
     let contLabel = '';
     if (h.continuedBy.length) {
       const [first, ...rest] = h.continuedBy;
@@ -402,9 +426,10 @@
     }
     el.innerHTML = `
       <div class="focus-line"></div>
-      <span class="focus-label" title="Darüber: ${h.cont.size} Commit(s) bauen auf ${esc(h.name)} auf, ${other} weitere sind nicht enthalten">
+      <span class="focus-label" title="Darüber: ${h.cont.size} Commit(s) bauen auf ${esc(h.name)} auf, ${other} weitere sind nicht enthalten${h.equiv.size ? `, ${h.equiv.size} bringen nichts Neues (gleicher Dateistand)` : ''}">
         ${contLabel}
         ${other ? `<span class="fl-up">▲ ${other} nicht enthalten</span>` : ''}
+        ${h.equiv.size ? `<span class="fl-eq" title="Diese Commits ändern keine Dateien gegenüber Commits, die schon in ${esc(h.name)} stecken – z.B. der Merge-Commit eines GitHub-PRs">≡ ${equivLabel(h)} · inhaltlich enthalten</span>` : ''}
         <span class="fl-down">▼ Ende von <b>${esc(h.name)}</b> · ${esc(dtf.format(h.time))} (${esc(relTime(h.time))})</span>
         <button class="focus-close" title="Fokus aufheben (Esc)">✕</button></span>`;
     el.querySelector('.focus-close').addEventListener('click', (e) => {
@@ -448,7 +473,8 @@
     const maxX = gw - GRAPH_PAD / 2;
     const hl = state.highlight?.set;
     const cont = state.highlight?.cont;
-    const inFocus = (hash) => hl.has(hash) || cont.has(hash);
+    const equiv = state.highlight?.equiv;
+    const inFocus = (hash) => hl.has(hash) || cont.has(hash) || equiv.has(hash);
     // Eine Linie gehört zum fokussierten Branch (oder seiner Fortsetzung), wenn einer ihrer Kind-Commits dazugehört
     const outOfFocus = (froms) => hl && !(froms || []).some((f) => inFocus(d.commits[f].hash));
 
@@ -522,6 +548,7 @@
     if (r.merge) cls += ' merge';
     const hl = state.highlight;
     if (hl?.cont.has(c.hash)) cls += ' continued';
+    else if (hl?.equiv.has(c.hash)) cls += ' equiv';
     else if (hl && !hl.set.has(c.hash)) cls += hl.tipRow != null && i < hl.tipRow ? ' dim beyond' : ' dim';
     if (hl && i === hl.tipRow) cls += ' focus-tip';
     if (state.matches?.has(i)) cls += ' match';
@@ -548,11 +575,16 @@
       })
       .join('');
     const hidden = c.hidden ? `<span class="hidden-count" title="${c.hidden} Commit(s) dazwischen ausgeblendet">⋯ ${c.hidden}</span>` : '';
+    const empty = c.emptyOf
+      ? hl?.equiv.has(c.hash)
+        ? `<span class="empty-badge strong" title="Bringt nichts Neues – der Dateistand steckt schon in ${esc(hl.name)}">≡ inhaltlich in ${esc(hl.name)}</span>`
+        : `<span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)} – ${c.parents.length > 1 ? 'dieser Merge' : 'dieser Commit'} ändert keine Dateien">≡ leer</span>`
+      : '';
     if (state.view === 'graph') div.title = `${c.subject}\n${short(c.hash)} · ${c.author} · ${dtf.format(c.time)}`;
 
     div.innerHTML = `
       <div class="c-graph" style="width:${gw}px"></div>
-      <div class="c-msg">${refs}${forkBadges}<span class="subject" title="${esc(c.subject)}">${esc(c.subject)}</span>${hidden}</div>
+      <div class="c-msg">${refs}${forkBadges}<span class="subject" title="${esc(c.subject)}">${esc(c.subject)}</span>${empty}${hidden}</div>
       <div class="c-author" title="${esc(c.author)} <${esc(c.email)}>">${esc(c.author)}</div>
       <div class="c-date" title="${esc(dtf.format(c.time))}">${esc(relTime(c.time))}</div>
       <div class="c-hash">${short(c.hash)}</div>`;
@@ -605,14 +637,19 @@
         <dt>Commit</dt><dd class="mono"><a class="link" id="d-copy" title="Hash kopieren">${esc(c.hash)}</a></dd>
         <dt>Autor</dt><dd>${esc(c.author)} <span class="muted">&lt;${esc(c.email)}&gt;</span></dd>
         <dt>Datum</dt><dd>${esc(dtf.format(c.time))} <span class="muted">(${esc(relTime(c.time))})</span></dd>
-        <dt>Eltern</dt><dd>${parents}${c.parents.length > 1 ? ' <span class="badge">Merge</span>' : ''}</dd>
+        <dt>Eltern</dt><dd>${parents}${c.parents.length > 1 ? ' <span class="badge">Merge</span>' : ''}${c.emptyOf ? ` <span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)}">≡ ${c.parents.length > 1 ? 'leerer Merge' : 'leer'}</span>` : ''}</dd>
       </dl>
+      ${c.emptyOf ? `<div class="d-note">≡ ${c.parents.length > 1 ? 'Dieser Merge' : 'Dieser Commit'} ändert keine Dateien: der Stand ist identisch mit <a class="link mono" data-hash="${esc(c.emptyOf)}">${short(c.emptyOf)}</a>. Branches, die ${short(c.emptyOf)} enthalten, sind inhaltlich auf demselben Stand.</div>` : ''}
       ${refs ? `<div class="d-section-title">Zeigt hierauf</div><div class="d-chips">${refs}</div>` : ''}
       ${forkHtml}
       <div class="d-section-title">Enthalten in Branches</div>
       <div id="d-contains" class="d-chips"><span class="muted">Lade…</span></div>
       <div class="d-section-title">Geänderte Dateien</div>
-      <div id="d-stat" class="d-stat muted">Lade…</div>`;
+      <div id="d-stat" class="d-stat muted">Lade…</div>
+      <div class="d-section-title">Vergleich mit Branch</div>
+      <div id="d-compare" class="cmp"></div>`;
+
+    mountCompare(c);
 
     els.detailsBody.querySelectorAll('[data-hash]').forEach((a) =>
       a.addEventListener('click', () => {
@@ -647,6 +684,57 @@
     } catch (err) {
       if (token === detailsToken) $('d-stat').textContent = cleanErr(err);
     }
+  }
+
+  /** Zuletzt gewähltes Vergleichsziel je Repository (lesen bzw. setzen). */
+  function compareTarget(value) {
+    const all = JSON.parse(localStorage.getItem('compareTargets') || '{}');
+    if (value === undefined) return all[state.repo] || null;
+    all[state.repo] = value;
+    localStorage.setItem('compareTargets', JSON.stringify(all));
+    return value;
+  }
+
+  /** Vergleich des gewählten Commits (bzw. seines Branches) mit einem anderen Branch. */
+  function mountCompare(c) {
+    const d = state.data;
+    const shown = d.branches.filter((b) => els.remotes.checked || !b.remote);
+    const onCommit = c.refs.filter((r) => r.type === 'local' || r.type === 'remote');
+    const own = onCommit.find((r) => r.type === 'local') || onCommit[0];
+    const baseLabel = own ? own.name : short(c.hash);
+    const ownBranch = own && d.branches.find((b) => b.name === own.name);
+
+    // Vorschläge: Hauptbranch, aktueller Branch, Herkunft und Remote-Gegenstück
+    const suggest = [];
+    const root = shown.find((b) => !b.remote && ['main', 'master', 'trunk'].includes(b.name)) || shown.find((b) => state.forks.get(b.name)?.root);
+    if (root) suggest.push(root.name);
+    if (d.head && d.head !== 'HEAD') suggest.push(d.head);
+    const fork = own && state.forks.get(own.name);
+    if (fork?.from) suggest.push(fork.from);
+    if (ownBranch?.upstream) suggest.push(ownBranch.upstream);
+    for (const b of shown) if (b.hash !== c.hash && suggest.length < 6 && (b.date > Date.now() - 14 * 864e5)) suggest.push(b.name);
+
+    window.Compare.mount($('d-compare'), {
+      repo: state.repo,
+      base: c.hash,
+      baseLabel,
+      branches: shown.filter((b) => b.name !== baseLabel),
+      suggest: suggest.filter((n) => n !== baseLabel && !onCommit.some((r) => r.name === n)),
+      colorOf: (n) => branchColor(n),
+      jump: (hash) => jumpToCommit(hash),
+      relTime,
+      getTarget: () => compareTarget(),
+      setTarget: (t) => compareTarget(t),
+      onWide: () => {
+        els.details.classList.toggle('wide');
+        localStorage.setItem('detailsWide', els.details.classList.contains('wide') ? '1' : '');
+        renderVisible();
+      },
+      onSwap: (_target, targetHash) => {
+        compareTarget(baseLabel);
+        jumpToCommit(targetHash);
+      },
+    });
   }
 
   // ---------- Suche ----------
@@ -815,6 +903,7 @@
   // ---------- Start ----------
   (async () => {
     loadPrefs();
+    if (localStorage.getItem('detailsWide')) els.details.classList.add('wide');
     const s = await window.api.getSettings();
     state.repos = s.repos || [];
     renderRepos();

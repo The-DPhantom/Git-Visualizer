@@ -212,7 +212,7 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
     'log',
     '--date-order',
     `-n${limit}`,
-    `--format=${['%H', '%P', '%an', '%ae', '%at', '%D', '%s'].join('%x1f')}%x1e`,
+    `--format=${['%H', '%P', '%T', '%an', '%ae', '%at', '%D', '%s'].join('%x1f')}%x1e`,
   ];
   // Stashes erzeugen viele Seiten-Commits, die selten interessieren
   // (--exclude muss vor --all/--branches stehen)
@@ -242,10 +242,11 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
     .map((r) => r.replace(/^\s+/, ''))
     .filter(Boolean)
     .map((r) => {
-      const [hash, parents, author, email, time, refs, subject] = r.split(FIELD);
+      const [hash, parents, tree, author, email, time, refs, subject] = r.split(FIELD);
       return {
         hash,
         parents: parents ? parents.split(' ').filter(Boolean) : [],
+        tree,
         author,
         email,
         time: Number(time) * 1000,
@@ -274,6 +275,94 @@ ipcMain.handle('repo:commit', async (_e, repo, hash) => {
     body: body.trim(),
     stat: stat.trim(),
     containedIn: contains.split('\n').map((s) => s.trim()).filter(Boolean),
+  };
+});
+
+/** Prüft eine vom Renderer gelieferte Revision (Hash oder Branchname) und liefert den Commit-Hash. */
+async function resolveRev(repo, rev) {
+  rev = String(rev || '');
+  if (!rev || rev.startsWith('-') || /[\s~^:?*[\\]|\.\.|@\{/.test(rev)) throw new Error(`Ungültige Revision: ${rev}`);
+  const out = await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`]).catch(() => '');
+  const hash = out.trim();
+  if (!/^[0-9a-f]{40,64}$/.test(hash)) throw new Error(`Revision nicht gefunden: ${rev}`);
+  return hash;
+}
+
+const COMPARE_LIMIT = 2000;
+const PATCH_LIMIT = 6 * 1024 * 1024;
+
+/**
+ * Vergleicht zwei Stände A und B:
+ * - Commits nur in A / nur in B (mit Merge-Basis als Grenze) für den Mini-Graphen
+ * - "leere" Commits: Dateistand gleich dem eines Elternteils, bringen also nichts Neues
+ * - Dateiunterschiede und vollständiger Diff von B nach A (grün = steht so in A)
+ */
+ipcMain.handle('repo:compare', async (_e, repo, a, b) => {
+  const [ha, hb] = await Promise.all([resolveRev(repo, a), resolveRev(repo, b)]);
+  const fmt = ['%m', '%H', '%P', '%T', '%an', '%at', '%D', '%s'].join('%x1f') + '%x1e';
+  const [rawLog, bases, numstat, nameStatus, patch] = await Promise.all([
+    git(repo, ['log', '--left-right', '--boundary', '--date-order', `-n${COMPARE_LIMIT}`, `--format=${fmt}`, `${ha}...${hb}`]),
+    git(repo, ['merge-base', '--all', ha, hb]).catch(() => ''),
+    git(repo, ['diff', '--numstat', '-z', '-M', hb, ha]),
+    git(repo, ['diff', '--name-status', '-z', '-M', hb, ha]),
+    git(repo, ['diff', '-M', '--no-color', '--no-ext-diff', hb, ha]).catch(() => ''),
+  ]);
+  const remoteNames = (await git(repo, ['remote']).catch(() => '')).split('\n').map((r) => r.trim()).filter(Boolean);
+
+  const commits = rawLog.split(RECORD).map((r) => r.replace(/^\s+/, '')).filter(Boolean).map((r) => {
+    const [mark, hash, parents, tree, author, time, refs, subject] = r.split(FIELD);
+    return {
+      side: mark === '<' ? 'a' : mark === '>' ? 'b' : 'base',
+      hash, tree, author, subject: subject || '',
+      parents: parents ? parents.split(' ').filter(Boolean) : [],
+      time: Number(time) * 1000,
+      refs: parseRefs(refs || '', remoteNames),
+    };
+  });
+
+  // Dateistände der Eltern, die nicht in der Liste stehen, für die Leer-Erkennung nachladen
+  const treeOf = new Map(commits.map((c) => [c.hash, c.tree]));
+  const missing = [...new Set(commits.filter((c) => c.side !== 'base').flatMap((c) => c.parents).filter((p) => !treeOf.has(p)))];
+  if (missing.length) {
+    const out = await git(repo, ['log', '--no-walk=unsorted', '--format=%H %T', ...missing]).catch(() => '');
+    for (const line of out.split('\n')) {
+      const [h, t] = line.trim().split(' ');
+      if (h && t) treeOf.set(h, t);
+    }
+  }
+  for (const c of commits) {
+    if (c.side === 'base') continue;
+    const same = c.parents.find((p) => treeOf.get(p) === c.tree);
+    if (same) c.emptyLike = same; // gleicher Dateistand wie dieser Elternteil
+  }
+
+  // Dateiliste: numstat liefert +/-, name-status den Änderungstyp (beide mit -z)
+  const files = [];
+  const ns = numstat.split('\0');
+  for (let i = 0; i < ns.length; i++) {
+    if (!ns[i]) continue;
+    const [add, del, p] = ns[i].split('\t');
+    let path = p, from = null;
+    if (p === '') { from = ns[++i]; path = ns[++i]; } // Umbenennung: alt, neu folgen
+    files.push({ path, from, add: add === '-' ? null : Number(add), del: del === '-' ? null : Number(del), status: 'M' });
+  }
+  const st = nameStatus.split('\0');
+  const statusByPath = new Map();
+  for (let i = 0; i < st.length; i++) {
+    const code = st[i];
+    if (!code) continue;
+    if (/^[RC]/.test(code)) { i += 2; statusByPath.set(st[i], code[0]); } else { i += 1; statusByPath.set(st[i], code[0]); }
+  }
+  for (const f of files) f.status = statusByPath.get(f.path) || f.status;
+
+  return {
+    a: ha, b: hb,
+    mergeBases: bases.split('\n').map((s) => s.trim()).filter(Boolean),
+    commits,
+    truncated: commits.filter((c) => c.side !== 'base').length >= COMPARE_LIMIT,
+    files,
+    patch: patch.length > PATCH_LIMIT ? patch.slice(0, PATCH_LIMIT) : patch,
+    patchTruncated: patch.length > PATCH_LIMIT,
   };
 });
 
