@@ -745,6 +745,12 @@
     if (state.repo && Date.now() - state.lastLoad > 4000) loadGraph({ silent: true });
   });
 
+  // Jede Minute im Hintergrund still neu laden (nur lokale Daten, kein Fetch)
+  const AUTO_REFRESH_MS = 60 * 1000;
+  setInterval(() => {
+    if (state.repo && Date.now() - state.lastLoad >= AUTO_REFRESH_MS - 1000) loadGraph({ silent: true });
+  }, AUTO_REFRESH_MS);
+
   // Schnittstelle für den KI-Chat (chat.js)
   window.App = {
     getRepo: () => state.repo,
