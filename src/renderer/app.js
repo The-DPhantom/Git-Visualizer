@@ -1,12 +1,14 @@
 'use strict';
 
 (() => {
-  const ROW_H = 30;
-  const LANE_W = 18;
+  // Zeilenhöhe / Spurbreite hängen von der Ansicht ab (Liste vs. nur Graph)
+  const SIZES = { list: { row: 30, lane: 18 }, graph: { row: 28, lane: 28 } };
+  let ROW_H = SIZES.list.row;
+  let LANE_W = SIZES.list.lane;
   const GRAPH_PAD = 10;
   const MAX_LANES = 40;
   const OVERSCAN = 15;
-  const { computeLayout, firstParentChain, PALETTE } = window.GraphLayout;
+  const { computeLayout, firstParentChain, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -20,6 +22,7 @@
     details: $('details'), detailsBody: $('details-body'),
     statusLeft: $('status-left'), statusRight: $('status-right'), toast: $('toast'),
     hGraph: document.querySelector('.h-graph'),
+    viewBtns: document.querySelectorAll('#view-switch button'),
   };
 
   const state = {
@@ -33,6 +36,10 @@
     matches: null, // Set von Zeilen
     lastLoad: 0,
     loading: false,
+    view: 'list', // 'list' | 'graph'
+    forks: new Map(), // Branchname -> { from, at, ahead } | { root } | { unknown }
+    forkPoints: new Map(), // Commit-Hash -> [Branchnamen]
+    totalCommits: 0,
   };
 
   // ---------- Hilfsfunktionen ----------
@@ -144,10 +151,18 @@
     try {
       const data = await window.api.graph(repo, {
         limit: Number(els.limit.value),
-        simplify: els.simplify.checked,
         remotes: els.remotes.checked,
       });
       if (state.repo !== repo) return; // inzwischen anderes Repo gewählt
+
+      // Abzweigpunkte auf der vollständigen Historie bestimmen
+      const shownBranches = data.branches.filter((b) => els.remotes.checked || !b.remote);
+      const { forks, forkPoints } = computeForks(data.commits, shownBranches, data.head);
+      state.forks = forks;
+      state.forkPoints = forkPoints;
+      state.totalCommits = data.commits.length;
+      if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set(forkPoints.keys()));
+
       state.data = data;
       state.layout = computeLayout(data.commits);
       state.rowByHash = new Map(data.commits.map((c, i) => [c.hash, i]));
@@ -169,7 +184,10 @@
         els.placeholder.classList.add('hidden');
       }
       const ms = Math.round(performance.now() - t0);
-      els.statusLeft.textContent = `${data.commits.length.toLocaleString('de-DE')} Commits${data.truncated ? ` (auf ${data.limit.toLocaleString('de-DE')} begrenzt)` : ''} · ${data.branches.filter((b) => !b.remote).length} lokale / ${data.branches.filter((b) => b.remote).length} Remote-Branches`;
+      const shown = els.simplify.checked
+        ? `${data.commits.length.toLocaleString('de-DE')} von ${state.totalCommits.toLocaleString('de-DE')} Commits (nur Struktur)`
+        : `${data.commits.length.toLocaleString('de-DE')} Commits`;
+      els.statusLeft.textContent = `${shown}${data.truncated ? ` (auf ${data.limit.toLocaleString('de-DE')} begrenzt)` : ''} · ${data.branches.filter((b) => !b.remote).length} lokale / ${data.branches.filter((b) => b.remote).length} Remote-Branches`;
       els.statusRight.textContent = `${repo} · ${ms} ms`;
     } catch (err) {
       if (!silent) {
@@ -237,7 +255,20 @@
     if (b.behind) badges.push(`<span class="badge behind" title="${b.behind} Commit(s) hinter ${esc(b.upstream)}">↓${b.behind}</span>`);
     if (b.gone) badges.push('<span class="badge gone" title="Upstream-Branch existiert nicht mehr">gelöscht</span>');
     div.title = `${b.name}\nLetzter Commit: ${dtf.format(b.date)}${b.upstream ? `\nUpstream: ${b.upstream}` : ''}\n\nKlick: zum Commit springen · Doppelklick: Branch hervorheben`;
-    div.innerHTML = `<span class="dot" style="background:${color}"></span><span class="bname">${esc(b.name)}</span>${badges.join('')}<span class="badge">${esc(relTime(b.date))}</span>`;
+    const fork = state.forks.get(b.name);
+    let forkLine = '';
+    if (fork?.from) {
+      forkLine = `<div class="bfork" data-jump="${esc(fork.at)}" title="Zum Abzweigpunkt springen">⑂ von <b>${esc(fork.from)}</b> bei ${short(fork.at)} · ${fork.ahead} Commit${fork.ahead === 1 ? '' : 's'} seitdem</div>`;
+    } else if (fork?.root) {
+      forkLine = '<div class="bfork muted">Hauptbranch</div>';
+    } else if (fork?.unknown) {
+      forkLine = '<div class="bfork muted" title="Erhöhe das Commit-Limit, um den Abzweigpunkt zu finden">Abzweigung nicht im geladenen Bereich</div>';
+    }
+    div.innerHTML = `<span class="dot" style="background:${color}"></span><div class="bmain"><div class="btop"><span class="bname">${esc(b.name)}</span>${badges.join('')}<span class="badge">${esc(relTime(b.date))}</span></div>${forkLine}</div>`;
+    div.querySelector('[data-jump]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      jumpToCommit(fork.at);
+    });
     div.addEventListener('click', () => {
       if (row == null) {
         toast('Der Branch-Tip liegt außerhalb der geladenen Commits – erhöhe das Limit.');
@@ -247,6 +278,32 @@
     });
     div.addEventListener('dblclick', () => toggleHighlight(b));
     return div;
+  }
+
+  function jumpToCommit(hash) {
+    const row = state.rowByHash.get(hash);
+    if (row != null) selectRow(row, { center: true });
+    else toast('Dieser Commit ist nicht geladen – erhöhe das Limit.');
+  }
+
+  /** Farbe der Spur, auf der die Spitze eines Branches liegt. */
+  function branchColor(name) {
+    const b = state.data?.branches.find((x) => x.name === name);
+    const row = b && state.rowByHash.get(b.hash);
+    return row != null ? colorOf(state.layout.rows[row].color) : '#8b93a7';
+  }
+
+  /** Branches, die an diesem Commit abzweigen (lokal + Remote-Gegenstück zusammengefasst). */
+  function forksAt(hash) {
+    const names = state.forkPoints.get(hash);
+    if (!names) return [];
+    const byPlain = new Map();
+    for (const n of names) {
+      const b = state.data.branches.find((x) => x.name === n);
+      const key = b ? plainName(b) : n;
+      if (!byPlain.has(key) || (b && !b.remote)) byPlain.set(key, n);
+    }
+    return [...byPlain.values()];
   }
 
   function makeHighlight(b) {
@@ -334,7 +391,12 @@
       if (isHead) svg += `<circle cx="${x}" cy="${y}" r="8.5" fill="none" stroke="#ffffff" stroke-width="1.5"${op}/>`;
       if (r.merge) svg += `<circle cx="${x}" cy="${y}" r="4.5" fill="#0f1117" stroke="${col}" stroke-width="2.2"${op}/>`;
       else svg += `<circle cx="${x}" cy="${y}" r="${isHead ? 5.5 : 5}" fill="${col}" stroke="#0f1117" stroke-width="2"${op}/>`;
-      if (i === state.selected) svg += `<circle cx="${x}" cy="${y}" r="10" fill="none" stroke="${col}" stroke-width="1" opacity="0.8"/>`;
+      const forked = forksAt(c.hash);
+      if (forked.length) {
+        // Abzweigpunkt: gestrichelter Ring in der Farbe des abzweigenden Branches
+        svg += `<circle cx="${x}" cy="${y}" r="9" fill="none" stroke="${branchColor(forked[0])}" stroke-width="1.6" stroke-dasharray="3 2"${op}/>`;
+      }
+      if (i === state.selected) svg += `<circle cx="${x}" cy="${y}" r="11.5" fill="none" stroke="${col}" stroke-width="1" opacity="0.8"/>`;
     }
     els.svg.innerHTML = svg;
 
@@ -370,9 +432,19 @@
       })
       .join('');
 
+    const forkBadges = forksAt(c.hash)
+      .map((n) => {
+        const f = state.forks.get(n);
+        const bc = branchColor(n);
+        return `<span class="ref fork" style="color:${bc};border-color:${bc}" title="Hier ist „${esc(n)}“ von „${esc(f?.from)}“ abgezweigt (${f?.ahead} Commit(s) seitdem)">⑂ ${esc(n)}</span>`;
+      })
+      .join('');
+    const hidden = c.hidden ? `<span class="hidden-count" title="${c.hidden} Commit(s) dazwischen ausgeblendet">⋯ ${c.hidden}</span>` : '';
+    if (state.view === 'graph') div.title = `${c.subject}\n${short(c.hash)} · ${c.author} · ${dtf.format(c.time)}`;
+
     div.innerHTML = `
       <div class="c-graph" style="width:${gw}px"></div>
-      <div class="c-msg">${refs}<span class="subject" title="${esc(c.subject)}">${esc(c.subject)}</span></div>
+      <div class="c-msg">${refs}${forkBadges}<span class="subject" title="${esc(c.subject)}">${esc(c.subject)}</span>${hidden}</div>
       <div class="c-author" title="${esc(c.author)} <${esc(c.email)}>">${esc(c.author)}</div>
       <div class="c-date" title="${esc(dtf.format(c.time))}">${esc(relTime(c.time))}</div>
       <div class="c-hash">${short(c.hash)}</div>`;
@@ -401,6 +473,23 @@
       .map((p) => `<a class="link mono" data-hash="${esc(p)}">${short(p)}</a>`)
       .join(', ') || '<span class="muted">– (Root-Commit)</span>';
     const refs = c.refs.filter((r) => r.name).map((r) => `<span class="d-chip" data-branch="${esc(r.name)}">${r.type === 'tag' ? '🏷 ' : r.type === 'remote' ? '☁ ' : '⎇ '}${esc(r.name)}</span>`).join('');
+    // Abzweig-Infos: Branches, die hier abzweigen, und woher die Branches auf diesem Commit kommen
+    const forkLines = [];
+    for (const n of forksAt(c.hash)) {
+      const f = state.forks.get(n);
+      forkLines.push(`<div class="d-fork"><span class="d-fork-icon" style="color:${branchColor(n)}">⑂</span><span><b>${esc(n)}</b> zweigt hier von <b>${esc(f.from)}</b> ab · ${f.ahead} Commit${f.ahead === 1 ? '' : 's'} seitdem</span></div>`);
+    }
+    for (const r of c.refs) {
+      if (r.type !== 'local' && r.type !== 'remote') continue;
+      const f = state.forks.get(r.name);
+      if (f?.from) {
+        forkLines.push(`<div class="d-fork"><span class="d-fork-icon" style="color:${branchColor(r.name)}">↰</span><span><b>${esc(r.name)}</b> wurde von <b>${esc(f.from)}</b> bei <a class="link mono" data-hash="${esc(f.at)}">${short(f.at)}</a> abgezweigt · ${f.ahead} Commit${f.ahead === 1 ? '' : 's'} seitdem</span></div>`);
+      } else if (f?.root) {
+        forkLines.push(`<div class="d-fork"><span class="d-fork-icon">★</span><span><b>${esc(r.name)}</b> ist ein Hauptbranch</span></div>`);
+      }
+    }
+    const forkHtml = forkLines.length ? `<div class="d-section-title">Abzweigungen</div>${forkLines.join('')}` : '';
+
     els.detailsBody.innerHTML = `
       <p class="d-subject">${esc(c.subject)}</p>
       <div id="d-body-slot"></div>
@@ -411,6 +500,7 @@
         <dt>Eltern</dt><dd>${parents}${c.parents.length > 1 ? ' <span class="badge">Merge</span>' : ''}</dd>
       </dl>
       ${refs ? `<div class="d-section-title">Zeigt hierauf</div><div class="d-chips">${refs}</div>` : ''}
+      ${forkHtml}
       <div class="d-section-title">Enthalten in Branches</div>
       <div id="d-contains" class="d-chips"><span class="muted">Lade…</span></div>
       <div class="d-section-title">Geänderte Dateien</div>
@@ -510,8 +600,49 @@
     if (res.found != null) toast(`${res.found} Repositories gefunden, ${res.added.length} neu hinzugefügt`);
   });
 
+  // ---------- Ansicht: Liste / nur Graph ----------
+  function setView(view, { keepPosition = true } = {}) {
+    const anchor = keepPosition ? els.viewport.scrollTop / ROW_H : 0;
+    state.view = view;
+    ROW_H = SIZES[view].row;
+    LANE_W = SIZES[view].lane;
+    document.body.classList.toggle('graph-mode', view === 'graph');
+    document.documentElement.style.setProperty('--row-h', `${ROW_H}px`);
+    els.viewBtns.forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    savePrefs();
+    if (!state.data) return;
+    layoutViewport();
+    els.viewport.scrollTop = anchor * ROW_H;
+    renderVisible();
+  }
+
+  function savePrefs() {
+    localStorage.setItem('prefs', JSON.stringify({
+      view: state.view, simplify: els.simplify.checked, remotes: els.remotes.checked, limit: els.limit.value,
+    }));
+  }
+
+  function loadPrefs() {
+    try {
+      const p = JSON.parse(localStorage.getItem('prefs') || '{}');
+      if (typeof p.simplify === 'boolean') els.simplify.checked = p.simplify;
+      if (typeof p.remotes === 'boolean') els.remotes.checked = p.remotes;
+      if (p.limit && [...els.limit.options].some((o) => o.value === p.limit)) els.limit.value = p.limit;
+      setView(p.view === 'graph' ? 'graph' : 'list', { keepPosition: false });
+    } catch {
+      setView('list', { keepPosition: false });
+    }
+  }
+
+  els.viewBtns.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+
   els.refresh.addEventListener('click', () => loadGraph());
-  [els.simplify, els.remotes, els.limit].forEach((el) => el.addEventListener('change', () => loadGraph()));
+  [els.simplify, els.remotes, els.limit].forEach((el) =>
+    el.addEventListener('change', () => {
+      savePrefs();
+      loadGraph();
+    })
+  );
   els.branchFilter.addEventListener('input', renderBranches);
 
   let searchTimer;
@@ -548,6 +679,7 @@
     if (e.key === 'ArrowDown') { e.preventDefault(); selectRow(Math.min(state.selected + 1, state.data.commits.length - 1)); }
     if (e.key === 'ArrowUp') { e.preventDefault(); selectRow(Math.max(state.selected - 1, 0)); }
     if (e.key === 'Escape' && state.highlight) { state.highlight = null; renderBranches(); renderVisible(); }
+    if (e.key.toLowerCase() === 'g') setView(state.view === 'graph' ? 'list' : 'graph');
   });
 
   // Beim Zurückkehren ins Fenster still aktualisieren
@@ -557,6 +689,7 @@
 
   // ---------- Start ----------
   (async () => {
+    loadPrefs();
     const s = await window.api.getSettings();
     state.repos = s.repos || [];
     renderRepos();

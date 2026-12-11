@@ -25,7 +25,9 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
 
 - **Repositories**: einzeln hinzufügen (＋) oder einen ganzen Ordner nach Repos durchsuchen (⌕). Die Liste wird gespeichert.
 - **Commit-Graph** über alle Branches: farbige Spuren, Merge-Knoten (hohl), aktueller HEAD (weißer Ring), Labels für lokale Branches, Remote-Branches (☁) und Tags (🏷).
-- **Nur Struktur**: blendet „langweilige“ Commits aus und zeigt nur Branch-Spitzen, Tags, Verzweigungen und Merges – ideal für den Überblick.
+- **Nur Graph** (Taste `G`): blendet Commit-Texte, Autor, Datum und Hash aus und zeigt nur den Graphen mit Branch-Namen und Abzweigungen. Fährst du mit der Maus über eine Zeile, erscheint die Commit-Nachricht.
+- **Nur Struktur**: zeigt nur Branch-Spitzen, Tags, Abzweigpunkte und Merges. Wie viele Commits dazwischen ausgeblendet sind, steht als `⋯ n` daneben. Zusammen mit „Nur Graph“ ist das die kompakteste Übersicht.
+- **Wo wurde abgezweigt?** Abzweigpunkte sind im Graphen mit einem gestrichelten Ring und dem Label `⑂ branchname` markiert. In der Branch-Liste steht bei jedem Branch, von welchem Branch er an welchem Commit abgezweigt ist und wie viele Commits seitdem dazukamen. Ein Klick darauf springt zum Abzweigpunkt. Auch die Commit-Details zeigen die Abzweigungen.
 - **Branch-Liste** mit ↑/↓ (ahead/behind gegenüber Upstream) und „gelöscht“, wenn der Upstream weg ist. Klick = zum Commit springen, Doppelklick = Branch hervorheben.
 - **Commit-Details**: Nachricht, Autor, Eltern, „Enthalten in Branches“, geänderte Dateien.
 - **Suche** (Strg+F, Enter = nächster Treffer), **Fetch**-Knopf, **F5** zum Neuladen; beim Zurückkehren ins Fenster wird automatisch aktualisiert.

@@ -129,7 +129,125 @@
     return chain;
   }
 
-  const api = { computeLayout, firstParentChain, PALETTE };
+  const ROOT_NAMES = new Set(['main', 'master', 'trunk']);
+
+  /** Name ohne Remote-Präfix ("origin/feature/x" -> "feature/x"). */
+  function plainName(b) {
+    return b.remote ? b.name.slice(b.name.indexOf('/') + 1) : b.name;
+  }
+
+  /**
+   * Ermittelt für jeden Branch, wo er abgezweigt wurde.
+   *
+   * Heuristik: Man folgt der First-Parent-Kette des Branches ab seiner Spitze.
+   * Der erste Commit, der auch auf der First-Parent-Kette eines anderen Branches
+   * liegt, ist der Abzweigpunkt. Branches, die selbst auf diesem Branch aufbauen
+   * (seine Spitze enthalten), und das Gegenstück (main <-> origin/main) zählen nicht.
+   *
+   * Rückgabe:
+   *   forks:      Map Branchname -> { from, at, ahead } | { root:true } | { unknown:true }
+   *   forkPoints: Map Commit-Hash -> [Branchnamen, die dort abzweigen]
+   */
+  function computeForks(commits, branches, head) {
+    const byHash = new Map(commits.map((c) => [c.hash, c]));
+    const cands = branches.filter((b) => byHash.has(b.hash));
+
+    const hasRootName = cands.some((b) => ROOT_NAMES.has(plainName(b)));
+    const isRoot = (b) => (hasRootName ? ROOT_NAMES.has(plainName(b)) : !b.remote && b.name === head);
+
+    // Für jeden Commit: welche Branches haben ihn auf ihrer First-Parent-Kette?
+    const onChain = new Map();
+    const chains = new Map();
+    for (const b of cands) {
+      const chain = [];
+      const seen = new Set();
+      let cur = byHash.get(b.hash);
+      while (cur && !seen.has(cur.hash)) {
+        seen.add(cur.hash);
+        chain.push(cur.hash);
+        let list = onChain.get(cur.hash);
+        if (!list) onChain.set(cur.hash, (list = []));
+        list.push({ b, i: chain.length - 1 });
+        cur = byHash.get(cur.parents[0]);
+      }
+      chains.set(b.name, chain);
+    }
+
+    // Bevorzugt: Hauptbranch, dann der Branch, dessen Spitze am nächsten liegt, dann lokal vor remote
+    const rank = (e) => (isRoot(e.b) ? 0 : 1e6) + e.i * 2 + (e.b.remote ? 1 : 0);
+    const forks = new Map();
+    const forkPoints = new Map();
+
+    for (const b of cands) {
+      if (isRoot(b)) {
+        forks.set(b.name, { root: true });
+        continue;
+      }
+      const plain = plainName(b);
+      const buildsOnB = new Set((onChain.get(b.hash) || []).map((e) => e.b.name));
+      const chain = chains.get(b.name);
+      let found = null;
+      for (let i = 1; i < chain.length && !found; i++) {
+        const others = (onChain.get(chain[i]) || []).filter(
+          (e) => e.b.name !== b.name && plainName(e.b) !== plain && !buildsOnB.has(e.b.name)
+        );
+        if (others.length) {
+          others.sort((p, q) => rank(p) - rank(q));
+          found = { from: others[0].b.name, at: chain[i], ahead: i };
+        }
+      }
+      if (found) {
+        forks.set(b.name, found);
+        let list = forkPoints.get(found.at);
+        if (!list) forkPoints.set(found.at, (list = []));
+        list.push(b.name);
+      } else {
+        forks.set(b.name, { unknown: true });
+      }
+    }
+    return { forks, forkPoints };
+  }
+
+  /**
+   * Struktur-Ansicht: behält nur Commits mit Branch/Tag, Merges, Verzweigungen,
+   * Abzweigpunkte und Root-Commits. Eltern werden auf den nächsten behaltenen
+   * Vorfahren umgeschrieben; `hidden` zählt die ausgelassenen Commits dazwischen.
+   */
+  function simplifyCommits(commits, keep = new Set()) {
+    const byHash = new Map(commits.map((c) => [c.hash, c]));
+    const children = new Map();
+    for (const c of commits) for (const p of c.parents) children.set(p, (children.get(p) || 0) + 1);
+
+    const interesting = (c) =>
+      c.refs.length > 0 || c.parents.length !== 1 || (children.get(c.hash) || 0) !== 1 || keep.has(c.hash);
+
+    const resolve = (h) => {
+      let skipped = 0;
+      let cur = byHash.get(h);
+      while (cur && !interesting(cur)) {
+        skipped++;
+        h = cur.parents[0];
+        cur = byHash.get(h);
+      }
+      return { h, skipped };
+    };
+
+    const out = [];
+    for (const c of commits) {
+      if (!interesting(c)) continue;
+      const parents = [];
+      let hidden = 0;
+      c.parents.forEach((p, i) => {
+        const r = resolve(p);
+        if (i === 0) hidden = r.skipped;
+        if (!parents.includes(r.h)) parents.push(r.h);
+      });
+      out.push({ ...c, parents, hidden });
+    }
+    return out;
+  }
+
+  const api = { computeLayout, firstParentChain, computeForks, simplifyCommits, plainName, PALETTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GraphLayout = api;
 })(typeof window !== 'undefined' ? window : globalThis);

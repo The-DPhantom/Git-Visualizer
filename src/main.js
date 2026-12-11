@@ -195,7 +195,6 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
     `-n${limit}`,
     `--format=${['%H', '%P', '%an', '%ae', '%at', '%D', '%s'].join('%x1f')}%x1e`,
   ];
-  if (opts.simplify) args.push('--simplify-by-decoration');
   // Stashes erzeugen viele Seiten-Commits, die selten interessieren
   // (--exclude muss vor --all/--branches stehen)
   args.push('--exclude=refs/stash');

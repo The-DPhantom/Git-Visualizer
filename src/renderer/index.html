@@ -48,7 +48,11 @@
       </div>
       <div class="tools">
         <input id="search" class="input" type="search" placeholder="Commits suchen (Text, Hash, Autor) – Enter" />
-        <label class="toggle" title="Zeigt nur Commits mit Branch/Tag sowie Verzweigungs- und Merge-Punkte">
+        <div id="view-switch" class="segmented" title="Ansicht umschalten (Taste G)">
+          <button data-view="list" class="active">☰ Liste</button>
+          <button data-view="graph">⑂ Nur Graph</button>
+        </div>
+        <label class="toggle" title="Zeigt nur Commits mit Branch/Tag sowie Abzweig- und Merge-Punkte; dazwischenliegende Commits werden ausgeblendet">
           <input type="checkbox" id="opt-simplify" />
           <span>Nur Struktur</span>
         </label>
@@ -71,7 +75,7 @@
       <div id="graph-wrap">
         <div id="graph-header">
           <div class="h-graph">Graph</div>
-          <div class="h-msg">Beschreibung</div>
+          <div class="h-msg"><span class="only-list">Beschreibung</span><span class="only-graph">Branches &amp; Abzweigungen</span></div>
           <div class="h-author">Autor</div>
           <div class="h-date">Datum</div>
           <div class="h-hash">Commit</div>

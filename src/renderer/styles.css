@@ -191,6 +191,38 @@ button { font: inherit; color: inherit; }
 }
 .toast.error { background: #3a1f24; border-color: #6b2b33; }
 
+/* ---------- Ansicht-Umschalter ---------- */
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.segmented button { background: transparent; border: 0; padding: 5px 10px; cursor: pointer; color: var(--muted); }
+.segmented button + button { border-left: 1px solid var(--line); }
+.segmented button:hover { color: var(--text); background: var(--bg-3); }
+.segmented button.active { color: #fff; background: #4f9dff26; }
+
+/* ---------- Abzweigungen ---------- */
+.ref.fork { background: transparent; border: 1px dashed; font-weight: 500; }
+.hidden-count { font-size: 11px; color: var(--muted); padding: 0 6px; border-radius: 8px; background: var(--bg-3); flex-shrink: 0; }
+.branch-item { align-items: flex-start; }
+.branch-item .dot { margin-top: 4px; }
+.bmain { flex: 1; min-width: 0; }
+.btop { display: flex; align-items: center; gap: 6px; }
+.bfork { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bfork[data-jump] { cursor: pointer; }
+.bfork[data-jump]:hover { color: var(--accent); }
+.bfork b { color: #c3c8d6; font-weight: 500; }
+.d-fork { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.5; margin-bottom: 6px; }
+.d-fork-icon { width: 14px; flex-shrink: 0; text-align: center; font-weight: 700; }
+
+/* ---------- Nur-Graph-Ansicht ---------- */
+.only-graph { display: none; }
+body.graph-mode .only-graph { display: inline; }
+body.graph-mode .only-list { display: none; }
+body.graph-mode .h-author, body.graph-mode .h-date, body.graph-mode .h-hash,
+body.graph-mode .c-author, body.graph-mode .c-date, body.graph-mode .c-hash,
+body.graph-mode .row .subject { display: none; }
+body.graph-mode .row .c-msg { gap: 5px; }
+body.graph-mode .row:hover .subject { display: inline; color: var(--muted); font-size: 12px; }
+body.graph-mode .row.merge .subject { color: var(--muted); }
+
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #2a3040; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: #3a4152; background-clip: padding-box; border: 2px solid transparent; }
