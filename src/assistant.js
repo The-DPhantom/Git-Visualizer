@@ -80,6 +80,7 @@ function systemPrompt(repo, gitVer) {
     'Wird ein Werkzeugaufruf abgelehnt, versuche ihn nicht erneut, sondern frag kurz nach, wie es weitergehen soll.',
     'Destruktive Befehle (reset --hard, push --force, clean, Branch löschen, Historie umschreiben) nur, wenn der Nutzer das ausdrücklich will; weise auf das Risiko hin.',
     'Für Rückfragen mit festen Antwortmöglichkeiten nutze das Werkzeug AskUserQuestion.',
+    'Der Nutzer will verstehen, was ausgeführt wird. Fülle deshalb bei JEDEM Bash-Aufruf das Feld "description" mit einer verständlichen deutschen Erklärung in 1–2 Sätzen für Git-Einsteiger: was der Befehl tut und warum du ihn jetzt brauchst. Verändert er etwas, nenne die Auswirkung (z. B. "löscht den lokalen Branch x; die Commits bleiben in main erhalten"). Bevorzuge einfache Einzelbefehle statt langer verketteter Einzeiler. Vor dem Bearbeiten oder Schreiben einer Datei erkläre in einem Satz, was du daran änderst.',
     'Antworte knapp, auf Deutsch, mit kurzem Ergebnis statt langer Erklärungen. Der Commit-Graph der App aktualisiert sich nach jeder Antwort automatisch.',
     gitVer ? `Installierte Git-Version: ${gitVer}. Nutze nur Befehle, die diese Version kennt (vor 2.23 gibt es z. B. kein "git switch"/"git restore" – dann "git checkout").` : '',
   ].filter(Boolean).join('\n');
@@ -268,6 +269,45 @@ function friendlyError(text) {
   return text;
 }
 
+// ---------- Einzelnen Befehl erklären (eigener, werkzeugloser Aufruf) ----------
+function explainPrompt(repo, tool, input = {}) {
+  let what;
+  if (tool === 'Bash') what = `diesen Shell-Befehl:\n\n${input.command}`;
+  else if (tool === 'Edit') what = `diese Dateiänderung in ${input.file_path}:\n\nALT:\n${String(input.old_string).slice(0, 3000)}\n\nNEU:\n${String(input.new_string).slice(0, 3000)}`;
+  else if (tool === 'Write') what = `das Schreiben der Datei ${input.file_path} mit diesem Inhalt (Auszug):\n\n${String(input.content).slice(0, 3000)}`;
+  else what = `den Werkzeugaufruf ${tool} mit ${JSON.stringify(input).slice(0, 2000)}`;
+  return [
+    `Erkläre einem Git-Einsteiger auf Deutsch ${what}`,
+    '',
+    `Er wird im Git-Repository ${repo} ausgeführt. Format (Markdown, knapp):`,
+    '1. Ein Satz: was insgesamt passiert.',
+    '2. Stichpunkte: die einzelnen Teile des Befehls (Unterbefehle, Optionen, Schleifen, Variablen) in Reihenfolge, je eine kurze Zeile.',
+    '3. "**Auswirkung:**" was sich im Repository/auf GitHub ändert oder dass nur gelesen wird, und ob man es rückgängig machen kann.',
+    'Keine Einleitung, keine Rückfragen.',
+  ].join('\n');
+}
+
+function explain(repo, tool, input, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const cmd = opts.command || claudeCommand();
+    const proc = spawn(cmd, [...(opts.prefixArgs || []), '-p', '--tools', '', '--output-format', 'json'], { cwd: repo, windowsHide: true, env: process.env });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => proc.kill(), 120000);
+    proc.stdout.on('data', (d) => { out += d; });
+    proc.stderr.on('data', (d) => { err += d; });
+    proc.on('error', (e) => { clearTimeout(timer); reject(new Error(e.code === 'ENOENT' ? 'Claude Code ("claude") wurde nicht gefunden.' : e.message)); });
+    proc.on('exit', () => {
+      clearTimeout(timer);
+      let res;
+      try { res = JSON.parse(out); } catch { return reject(new Error((err || out || 'Keine Antwort von Claude Code.').trim().slice(-600))); }
+      if (res.is_error) return reject(new Error(friendlyError(res.result || 'Erklärung fehlgeschlagen.')));
+      resolve(String(res.result || '').trim());
+    });
+    proc.stdin.end(explainPrompt(repo, tool, input));
+  });
+}
+
 function createAssistant(send, opts = {}) {
   const sessions = new Map();
   const get = (repo) => {
@@ -280,6 +320,7 @@ function createAssistant(send, opts = {}) {
     stop: (repo) => get(repo).stop(),
     reset: (repo) => get(repo).reset(),
     setAutoApprove: (repo, on) => { get(repo).autoApprove = !!on; },
+    explain: (repo, tool, input) => explain(repo, tool, input, opts),
     disposeAll: () => { for (const s of sessions.values()) s.stop(); },
   };
 }

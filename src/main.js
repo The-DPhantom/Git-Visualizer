@@ -124,6 +124,7 @@ ipcMain.handle('assistant:respond', (_e, repo, requestId, answer) => assistant.r
 ipcMain.handle('assistant:stop', (_e, repo) => assistant.stop(repo));
 ipcMain.handle('assistant:reset', (_e, repo) => assistant.reset(repo));
 ipcMain.handle('assistant:autoApprove', (_e, repo, on) => assistant.setAutoApprove(repo, on));
+ipcMain.handle('assistant:explain', (_e, repo, tool, input) => assistant.explain(repo, String(tool), input || {}));
 
 // ---------- IPC ----------
 // Pfade aus der Kommandozeile (z.B. "Git Branch Viewer.exe C:\code\projekt") übernehmen

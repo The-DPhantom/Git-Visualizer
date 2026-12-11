@@ -35,6 +35,7 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
 - **KI-Assistent** (Knopf **✦ KI** oder `Strg+K`): Chat, in dem du Befehle oder Aufgaben eingibst („lege Branch feature/x an“, „committe alles mit passender Nachricht“, „welche Branches sind schon gemergt?“). Claude Code führt sie im gewählten Repository aus, der Graph aktualisiert sich danach automatisch.
   - Lesende Git-Befehle (`status`, `log`, `diff`, `show`, `branch -a` …) und das Lesen von Dateien laufen sofort.
   - Alles andere (commit, push, checkout, reset, Dateiänderungen …) erscheint als Karte mit **Ausführen**/**Ablehnen**. Bei Dateiänderungen siehst du vorher den Diff.
+  - **Erklärungen**: Unter jedem Befehl steht in einfachen Worten, was er tut und warum die KI ihn braucht. Wartet ein Befehl auf deine Bestätigung, lässt die App ihn zusätzlich automatisch Stück für Stück erklären (Optionen, Schleifen, Auswirkung, rückgängig machbar?). Bei allen anderen Befehlen geht das über „? Was macht das genau?“.
   - Rückfragen der KI erscheinen als Auswahlknöpfe.
   - „ohne Rückfrage“ im Chatkopf führt alles direkt aus (pro Repo, mit Sicherheitsabfrage). ⟲ startet einen neuen Chat, „■ Stopp“ bricht ab.
   - Voraussetzung: [Claude Code](https://claude.com/claude-code) ist installiert (`claude` im `PATH` oder unter `%USERPROFILE%\.local\bin`) und angemeldet (`claude auth login`).

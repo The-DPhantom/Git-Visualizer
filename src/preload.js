@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('api', {
     stop: (repo) => ipcRenderer.invoke('assistant:stop', repo),
     reset: (repo) => ipcRenderer.invoke('assistant:reset', repo),
     setAutoApprove: (repo, on) => ipcRenderer.invoke('assistant:autoApprove', repo, on),
+    explain: (repo, tool, input) => ipcRenderer.invoke('assistant:explain', repo, tool, input),
     onEvent: (cb) => ipcRenderer.on('assistant:event', (_e, ev) => cb(ev)),
   },
 });

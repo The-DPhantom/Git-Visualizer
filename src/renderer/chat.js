@@ -82,13 +82,21 @@
     else if (e.output == null) status = '<span class="c-state run">läuft…</span>';
     else if (e.isError) status = '<span class="c-state err">Fehler</span>';
     div.classList.toggle('needs-ok', p?.state === 'pending');
+    const x = e.explain;
+    let explainHtml = '';
+    if (x?.state === 'loading') explainHtml = '<div class="c-explain loading">Erkläre den Befehl…</div>';
+    else if (x?.state === 'error') explainHtml = `<div class="c-explain err">Erklärung fehlgeschlagen: ${esc(x.text)} <button class="link-btn" data-act="explain">Nochmal</button></div>`;
+    else if (x?.state === 'done') explainHtml = `<details class="c-explain" open><summary>Erklärung</summary><div class="c-explain-body">${md(x.text)}</div></details>`;
+    const canExplain = EXPLAINABLE.has(e.name) && !x;
     div.innerHTML = `
       <div class="c-tool-head">
         <span class="c-tool-icon">${esc(s.icon)}</span>
         <code class="c-tool-cmd">${esc(s.text)}</code>
         ${status}
       </div>
-      ${s.note ? `<div class="c-tool-note">${esc(s.note)}</div>` : ''}
+      ${s.note ? `<div class="${e.name === 'Bash' ? 'c-tool-why' : 'c-tool-note'}">${esc(s.note)}</div>` : ''}
+      ${explainHtml}
+      ${canExplain ? '<button class="link-btn c-explain-btn" data-act="explain">? Was macht das genau?</button>' : ''}
       ${p?.state === 'pending' ? `${permissionDetail(e.name, e.input)}
         <div class="c-actions">
           <button class="btn primary" data-act="approve">Ausführen</button>
@@ -97,6 +105,22 @@
       ${e.output ? `<details class="c-out"${e.isError ? ' open' : ''}><summary>Ausgabe</summary><pre>${esc(e.output)}</pre></details>` : ''}`;
     div.querySelector('[data-act="approve"]')?.addEventListener('click', () => answerPermission(e, true));
     div.querySelector('[data-act="deny"]')?.addEventListener('click', () => answerPermission(e, false));
+    div.querySelector('[data-act="explain"]')?.addEventListener('click', () => explainTool(e));
+  }
+
+  // Lässt Claude den Befehl in einem eigenen, werkzeuglosen Aufruf erklären
+  const EXPLAINABLE = new Set(['Bash', 'Edit', 'Write']);
+  async function explainTool(e) {
+    if (e.explain?.state === 'loading' || e.explain?.state === 'done') return;
+    e.explain = { state: 'loading' };
+    if (e.el) renderTool(e.el, e);
+    try {
+      e.explain = { state: 'done', text: await api.explain(e.repo, e.name, e.input) };
+    } catch (err) {
+      e.explain = { state: 'error', text: String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') };
+    }
+    if (e.el) renderTool(e.el, e);
+    if (e.repo === currentRepo()) scrollDown();
   }
 
   function renderQuestion(div, e) {
@@ -227,6 +251,8 @@
         if (!t) t = append(repo, { kind: 'tool', id: ev.toolUseId, name: ev.tool, input: ev.input, output: null });
         t.permission = { requestId: ev.requestId, state: 'pending' };
         if (t.el) renderTool(t.el, t);
+        // Vor der Bestätigung automatisch erklären lassen
+        if (EXPLAINABLE.has(t.name)) explainTool(t);
         if (repo === currentRepo()) { openPanel(); scrollDown(true); }
         break;
       }
