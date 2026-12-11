@@ -48,6 +48,14 @@
       </div>
       <div class="tools">
         <input id="search" class="input" type="search" placeholder="Commits suchen (Text, Hash, Autor) – Enter" />
+        <label class="toggle" title="Jeder Branch bekommt eine eigene Spur, die an seinem Abzweigpunkt abgeht – auch wenn die Historie linear ist">
+          <input type="checkbox" id="opt-lanes" checked />
+          <span>Abzweigungen</span>
+        </label>
+        <label class="toggle" title="Kompakte Darstellung: niedrigere Zeilen, zusammengefasste Branch-Labels, ohne Autor-Spalte">
+          <input type="checkbox" id="opt-compact" />
+          <span>Kompakt</span>
+        </label>
         <label class="toggle" title="Zeigt nur Commits mit Branch/Tag sowie Verzweigungs- und Merge-Punkte">
           <input type="checkbox" id="opt-simplify" />
           <span>Nur Struktur</span>
