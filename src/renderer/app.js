@@ -8,7 +8,7 @@
   const GRAPH_PAD = 10;
   const MAX_LANES = 40;
   const OVERSCAN = 15;
-  const { computeLayout, firstParentChain, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
+  const { computeLayout, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -32,7 +32,7 @@
     layout: null,
     rowByHash: new Map(),
     selected: -1,
-    highlight: null, // { name, chain:Set }
+    highlight: null, // Branch-Fokus: { name, set, tipRow, beyond, time }
     matches: null, // Set von Zeilen
     lastLoad: 0,
     loading: false,
@@ -189,6 +189,8 @@
         : `${data.commits.length.toLocaleString('de-DE')} Commits`;
       els.statusLeft.textContent = `${shown}${data.truncated ? ` (auf ${data.limit.toLocaleString('de-DE')} begrenzt)` : ''} · ${data.branches.filter((b) => !b.remote).length} lokale / ${data.branches.filter((b) => b.remote).length} Remote-Branches`;
       els.statusRight.textContent = `${repo} · ${ms} ms`;
+      state.baseStatus = els.statusLeft.textContent;
+      updateFocusStatus();
     } catch (err) {
       if (!silent) {
         els.placeholderText.textContent = 'Repository konnte nicht gelesen werden.';
@@ -254,7 +256,7 @@
     if (b.ahead) badges.push(`<span class="badge ahead" title="${b.ahead} Commit(s) vor ${esc(b.upstream)}">↑${b.ahead}</span>`);
     if (b.behind) badges.push(`<span class="badge behind" title="${b.behind} Commit(s) hinter ${esc(b.upstream)}">↓${b.behind}</span>`);
     if (b.gone) badges.push('<span class="badge gone" title="Upstream-Branch existiert nicht mehr">gelöscht</span>');
-    div.title = `${b.name}\nLetzter Commit: ${dtf.format(b.date)}${b.upstream ? `\nUpstream: ${b.upstream}` : ''}\n\nKlick: zum Commit springen · Doppelklick: Branch hervorheben`;
+    div.title = `${b.name}\nLetzter Commit: ${dtf.format(b.date)}${b.upstream ? `\nUpstream: ${b.upstream}` : ''}\n\nKlick: Branch fokussieren (zeigt, bis wohin er reicht) · erneut klicken zum Aufheben`;
     const fork = state.forks.get(b.name);
     let forkLine = '';
     if (fork?.from) {
@@ -274,9 +276,8 @@
         toast('Der Branch-Tip liegt außerhalb der geladenen Commits – erhöhe das Limit.');
         return;
       }
-      selectRow(row, { center: true });
+      toggleHighlight(b, { jump: true });
     });
-    div.addEventListener('dblclick', () => toggleHighlight(b));
     return div;
   }
 
@@ -306,19 +307,62 @@
     return [...byPlain.values()];
   }
 
+  /**
+   * Branch-Fokus: alle Commits, die zum Branch gehören (Vorfahren der Spitze),
+   * plus die Zeile der Spitze und wie viele neuere Commits nicht dazugehören.
+   */
   function makeHighlight(b) {
-    const chain = firstParentChain(state.data.commits, b.hash);
-    const lanes = new Set();
-    for (const h of chain) lanes.add(state.layout.rows[state.rowByHash.get(h)].color);
-    return { name: b.name, chain, lanes };
+    const commits = state.data.commits;
+    const set = ancestors(commits, b.hash);
+    const tipRow = state.rowByHash.get(b.hash);
+    let beyond = 0;
+    if (tipRow != null) for (let i = 0; i < tipRow; i++) if (!set.has(commits[i].hash)) beyond++;
+    return { name: b.name, set, tipRow, beyond, time: tipRow != null ? commits[tipRow].time : b.date };
   }
 
-  function toggleHighlight(b) {
-    if (state.highlight?.name === b.name) state.highlight = null;
-    else state.highlight = makeHighlight(b);
+  function toggleHighlight(b, { jump = false } = {}) {
+    if (state.highlight?.name === b.name) return clearHighlight();
+    state.highlight = makeHighlight(b);
+    renderBranches();
+    if (jump && state.highlight.tipRow != null) selectRow(state.highlight.tipRow, { center: true });
+    else renderVisible();
+    updateFocusStatus();
+  }
+
+  function clearHighlight() {
+    if (!state.highlight) return;
+    state.highlight = null;
     renderBranches();
     renderVisible();
-    if (state.highlight) toast(`Branch „${b.name}“ hervorgehoben – Doppelklick erneut zum Aufheben`);
+    if (state.baseStatus) els.statusLeft.textContent = state.baseStatus;
+  }
+
+  function updateFocusStatus() {
+    const h = state.highlight;
+    if (!h) return;
+    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)}) · ${h.beyond} neuere Commit${h.beyond === 1 ? '' : 's'} nicht enthalten · Esc zum Aufheben`;
+  }
+
+  /** Trennlinie an der Spitze des fokussierten Branches. */
+  function focusMarkerEl() {
+    const h = state.highlight;
+    if (!h || h.tipRow == null) return null;
+    const color = branchColor(h.name);
+    const el = document.createElement('div');
+    el.className = 'focus-end';
+    el.style.top = `${h.tipRow * ROW_H}px`;
+    el.style.setProperty('--fc', color);
+    el.innerHTML = `
+      <div class="focus-line"></div>
+      <span class="focus-label" title="Darüber: ${h.beyond} Commit(s), die nicht in ${esc(h.name)} enthalten sind">
+        ${h.beyond ? `<span class="fl-up">▲ ${h.beyond} nicht enthalten</span>` : ''}
+        <span class="fl-down">▼ Ende von <b>${esc(h.name)}</b> · ${esc(dtf.format(h.time))} (${esc(relTime(h.time))})</span>
+        <button class="focus-close" title="Fokus aufheben (Esc)">✕</button></span>`;
+    el.querySelector('.focus-close').addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearHighlight();
+    });
+    return el;
   }
 
   // ---------- Virtualisierte Darstellung ----------
@@ -349,7 +393,9 @@
     const end = Math.min(n, Math.ceil((top + h) / ROW_H) + OVERSCAN);
     const gw = graphWidth();
     const maxX = gw - GRAPH_PAD / 2;
-    const hl = state.highlight?.chain;
+    const hl = state.highlight?.set;
+    // Eine Linie gehört zum fokussierten Branch, wenn einer ihrer Kind-Commits dazugehört
+    const outOfFocus = (froms) => hl && !(froms || []).some((f) => hl.has(d.commits[f].hash));
 
     // --- Linien, je Farbe zu einem Pfad gebündelt ---
     const byColor = new Map();
@@ -362,21 +408,21 @@
       for (const s of r.segments) {
         const x1 = xOf(s.x1), x2 = xOf(s.x2);
         if (x1 > maxX && x2 > maxX) continue;
-        if (s.tail) { tails.push({ d: `M${x2} ${y1}V${y1 + ROW_H * 0.7}`, c: s.color }); continue; }
-        const dim = hl && !state.highlight.lanes.has(s.color);
-        const map = dim ? dimByColor : byColor;
+        if (s.tail) { tails.push({ d: `M${x2} ${y1}V${y1 + ROW_H * 0.7}`, c: s.color, dim: outOfFocus(s.froms) }); continue; }
+        const map = outOfFocus(s.froms) ? dimByColor : byColor;
         const key = s.color;
         map.set(key, (map.get(key) || '') + segPath(x1, y1, x2, y1 + ROW_H));
       }
       for (const st of r.stubs) {
-        tails.push({ d: `M${xOf(r.col)} ${y1}V${y1 + ROW_H * 0.75}`, c: st.color });
+        tails.push({ d: `M${xOf(r.col)} ${y1}V${y1 + ROW_H * 0.75}`, c: st.color, dim: outOfFocus(st.froms) });
       }
     }
 
     let svg = '';
-    for (const [c, dPath] of dimByColor) svg += `<path d="${dPath}" stroke="${colorOf(c)}" stroke-width="2" fill="none" opacity="0.2"/>`;
-    for (const [c, dPath] of byColor) svg += `<path d="${dPath}" stroke="${colorOf(c)}" stroke-width="2" fill="none" stroke-linecap="round"/>`;
-    for (const t of tails) svg += `<path d="${t.d}" stroke="${colorOf(t.c)}" stroke-width="2" fill="none" stroke-dasharray="2 3" opacity="0.6"/>`;
+    for (const [c, dPath] of dimByColor) svg += `<path d="${dPath}" stroke="${colorOf(c)}" stroke-width="2" fill="none" opacity="0.18" stroke-dasharray="4 3"/>`;
+    const strong = hl ? 3 : 2; // im Fokus: Linien des Branches kräftiger
+    for (const [c, dPath] of byColor) svg += `<path d="${dPath}" stroke="${colorOf(c)}" stroke-width="${strong}" fill="none" stroke-linecap="round"/>`;
+    for (const t of tails) svg += `<path d="${t.d}" stroke="${colorOf(t.c)}" stroke-width="2" fill="none" stroke-dasharray="2 3" opacity="${t.dim ? 0.15 : 0.6}"/>`;
 
     // --- Knoten ---
     for (let i = start; i < end; i++) {
@@ -403,6 +449,8 @@
     // --- Zeilen ---
     const frag = document.createDocumentFragment();
     for (let i = start; i < end; i++) frag.appendChild(rowEl(i, gw));
+    const marker = focusMarkerEl();
+    if (marker) frag.appendChild(marker);
     els.rows.replaceChildren(frag);
   }
 
@@ -415,7 +463,9 @@
     let cls = 'row';
     if (i === state.selected) cls += ' selected';
     if (r.merge) cls += ' merge';
-    if (state.highlight && !state.highlight.chain.has(c.hash)) cls += ' dim';
+    const hl = state.highlight;
+    if (hl && !hl.set.has(c.hash)) cls += hl.tipRow != null && i < hl.tipRow ? ' dim beyond' : ' dim';
+    if (hl && i === hl.tipRow) cls += ' focus-tip';
     if (state.matches?.has(i)) cls += ' match';
     div.className = cls;
     div.style.top = `${i * ROW_H}px`;
@@ -425,8 +475,8 @@
       .filter((x) => x.type !== 'remote' || els.remotes.checked)
       .map((x) => {
         if (x.type === 'head') return x.detached ? '<span class="ref head" title="HEAD (detached)">HEAD</span>' : '';
-        if (x.type === 'local') return `<span class="ref local${x.current ? ' current' : ''}" style="background:${color}" title="${x.current ? 'Aktueller Branch: ' : 'Branch: '}${esc(x.name)}">${x.current ? '⎇ ' : ''}${esc(x.name)}</span>`;
-        if (x.type === 'remote') return `<span class="ref remote" style="color:${color};border-color:${color}" title="Remote-Branch">☁ ${esc(x.name)}</span>`;
+        if (x.type === 'local') return `<span class="ref local${x.current ? ' current' : ''}" data-focus="${esc(x.name)}" style="background:${color}" title="${x.current ? 'Aktueller Branch: ' : 'Branch: '}${esc(x.name)} – Klick: Branch fokussieren">${x.current ? '⎇ ' : ''}${esc(x.name)}</span>`;
+        if (x.type === 'remote') return `<span class="ref remote" data-focus="${esc(x.name)}" style="color:${color};border-color:${color}" title="Remote-Branch ${esc(x.name)} – Klick: Branch fokussieren">☁ ${esc(x.name)}</span>`;
         if (x.type === 'tag') return `<span class="ref tag" title="Tag">🏷 ${esc(x.name)}</span>`;
         return '';
       })
@@ -574,6 +624,11 @@
   window.addEventListener('resize', () => renderVisible());
 
   els.rows.addEventListener('click', (e) => {
+    const pill = e.target.closest('[data-focus]');
+    if (pill) {
+      const b = state.data?.branches.find((x) => x.name === pill.dataset.focus);
+      if (b) toggleHighlight(b);
+    }
     const row = e.target.closest('.row');
     if (row) selectRow(Number(row.dataset.row));
   });
@@ -678,7 +733,7 @@
     if (!state.data) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); selectRow(Math.min(state.selected + 1, state.data.commits.length - 1)); }
     if (e.key === 'ArrowUp') { e.preventDefault(); selectRow(Math.max(state.selected - 1, 0)); }
-    if (e.key === 'Escape' && state.highlight) { state.highlight = null; renderBranches(); renderVisible(); }
+    if (e.key === 'Escape' && state.highlight) clearHighlight();
     if (e.key.toLowerCase() === 'g') setView(state.view === 'graph' ? 'list' : 'graph');
   });
 

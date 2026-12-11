@@ -27,7 +27,9 @@
 
     const lanes = []; // Hash des erwarteten Commits je Spur (oder null)
     const laneColor = []; // Farbindex je Spur
-    let sources = []; // je Spur: Liste {x, color} der Startpunkte in der vorigen Zeile
+    // je Spur: Zeilen der Kind-Commits, zu denen die Linie gehört (für Branch-Fokus)
+    const laneFroms = [];
+    let sources = []; // je Spur: Liste {x, color, froms} der Startpunkte in der vorigen Zeile
     let colorCounter = 0;
     let maxCol = 0;
 
@@ -50,7 +52,7 @@
         for (let j = 0; j < lanes.length; j++) {
           if (lanes[j] == null) continue;
           const target = lanes[j] === c.hash ? col : j;
-          for (const s of sources[j] || []) segs.push({ x1: s.x, x2: target, color: s.color });
+          for (const s of sources[j] || []) segs.push({ x1: s.x, x2: target, color: s.color, froms: s.froms });
         }
       }
 
@@ -66,32 +68,37 @@
       }
 
       // Neue Startpunkte: durchlaufende Spuren starten bei sich selbst
-      sources = lanes.map((h, j) => (h == null ? null : [{ x: j, color: laneColor[j] }]));
+      sources = lanes.map((h, j) => (h == null ? null : [{ x: j, color: laneColor[j], froms: laneFroms[j] }]));
       sources[col] = null;
       lanes[col] = null;
 
+      const own = [i];
       const stubs = []; // Eltern außerhalb des geladenen Bereichs
       c.parents.forEach((p, pi) => {
         if (!index.has(p)) {
-          stubs.push({ color: pi === 0 ? color : color + pi });
+          stubs.push({ color: pi === 0 ? color : color + pi, froms: own });
           return;
         }
         const existing = lanes.indexOf(p);
         if (pi === 0) {
           if (existing !== -1) {
             // Elternteil wird bereits von einer anderen Spur erwartet -> einmünden
-            sources[existing].push({ x: col, color });
+            sources[existing].push({ x: col, color, froms: own });
+            laneFroms[existing] = laneFroms[existing].concat(i);
           } else {
             lanes[col] = p;
-            sources[col] = [{ x: col, color }];
+            laneFroms[col] = own;
+            sources[col] = [{ x: col, color, froms: own }];
           }
         } else if (existing !== -1) {
-          sources[existing].push({ x: col, color: laneColor[existing] });
+          sources[existing].push({ x: col, color: laneColor[existing], froms: own });
+          laneFroms[existing] = laneFroms[existing].concat(i);
         } else {
           const m = freeSlot();
           lanes[m] = p;
           laneColor[m] = colorCounter++;
-          sources[m] = [{ x: col, color: laneColor[m] }];
+          laneFroms[m] = own;
+          sources[m] = [{ x: col, color: laneColor[m], froms: own }];
         }
       });
 
@@ -110,11 +117,25 @@
       const last = rows[rows.length - 1];
       for (let j = 0; j < lanes.length; j++) {
         if (lanes[j] == null) continue;
-        for (const s of sources[j] || []) last.segments.push({ x1: s.x, x2: j, color: s.color, tail: true });
+        for (const s of sources[j] || []) last.segments.push({ x1: s.x, x2: j, color: s.color, froms: s.froms, tail: true });
       }
     }
 
     return { rows, maxCol, palette: PALETTE };
+  }
+
+  /** Alle Vorfahren eines Commits inkl. ihm selbst (innerhalb der geladenen Commits). */
+  function ancestors(commits, tip) {
+    const byHash = new Map(commits.map((c) => [c.hash, c]));
+    const set = new Set();
+    const stack = [tip];
+    while (stack.length) {
+      const h = stack.pop();
+      if (set.has(h) || !byHash.has(h)) continue;
+      set.add(h);
+      for (const p of byHash.get(h).parents) stack.push(p);
+    }
+    return set;
   }
 
   /** Hashes entlang der First-Parent-Kette ab einem Tip (innerhalb der geladenen Commits). */
@@ -247,7 +268,7 @@
     return out;
   }
 
-  const api = { computeLayout, firstParentChain, computeForks, simplifyCommits, plainName, PALETTE };
+  const api = { computeLayout, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GraphLayout = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -212,12 +212,40 @@ button { font: inherit; color: inherit; }
 .d-fork { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.5; margin-bottom: 6px; }
 .d-fork-icon { width: 14px; flex-shrink: 0; text-align: center; font-weight: 700; }
 
+/* ---------- Branch-Fokus ---------- */
+.row.beyond {
+  background: repeating-linear-gradient(135deg, #ffffff06 0 6px, transparent 6px 12px);
+}
+.row.focus-tip { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.row.focus-tip.selected { background: #4f9dff2e; }
+.focus-end { position: absolute; left: 0; right: 0; height: 0; z-index: 3; pointer-events: none; }
+.focus-line { position: absolute; left: 0; right: 0; top: -1px; border-top: 2px dashed var(--fc); opacity: .9; }
+/* Ein Label direkt auf der Trennlinie: links "darüber", rechts "Ende von" */
+.focus-label {
+  position: absolute; right: 12px; top: -11px; height: 20px; font-size: 11.5px; border-radius: 10px;
+  white-space: nowrap; pointer-events: auto; display: inline-flex; align-items: stretch; overflow: hidden;
+  border: 1px solid var(--fc); box-shadow: 0 2px 10px #0009;
+}
+.focus-label > span { display: inline-flex; align-items: center; padding: 0 8px; }
+.fl-up { color: var(--muted); background: var(--bg-2); }
+.fl-down { color: #0f1117; background: var(--fc); font-weight: 500; }
+.fl-down b { font-weight: 700; margin: 0 3px; }
+.focus-label .focus-close { align-self: center; margin: 0 4px 0 -2px; }
+.focus-label:has(.focus-close) { background: var(--fc); }
+.focus-close {
+  background: #0f111733; border: 0; border-radius: 3px; cursor: pointer; font-size: 10px;
+  width: 16px; height: 16px; line-height: 16px; padding: 0; color: #0f1117;
+}
+.focus-close:hover { background: #0f111766; }
+.ref[data-focus] { cursor: pointer; }
+.ref[data-focus]:hover { filter: brightness(1.15); }
+
 /* ---------- Nur-Graph-Ansicht ---------- */
 .only-graph { display: none; }
 body.graph-mode .only-graph { display: inline; }
 body.graph-mode .only-list { display: none; }
-body.graph-mode .h-author, body.graph-mode .h-date, body.graph-mode .h-hash,
-body.graph-mode .c-author, body.graph-mode .c-date, body.graph-mode .c-hash,
+body.graph-mode .h-author, body.graph-mode .h-hash,
+body.graph-mode .c-author, body.graph-mode .c-hash,
 body.graph-mode .row .subject { display: none; }
 body.graph-mode .row .c-msg { gap: 5px; }
 body.graph-mode .row:hover .subject { display: inline; color: var(--muted); font-size: 12px; }
