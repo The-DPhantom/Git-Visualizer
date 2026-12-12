@@ -25,11 +25,23 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
 
 - **Repositories**: einzeln hinzufügen (＋) oder einen ganzen Ordner nach Repos durchsuchen (⌕). Die Liste wird gespeichert.
 - **Commit-Graph** über alle Branches: farbige Spuren, Merge-Knoten (hohl), aktueller HEAD (weißer Ring), Labels für lokale Branches, Remote-Branches (☁) und Tags (🏷).
-- **Nur Struktur**: blendet „langweilige“ Commits aus und zeigt nur Branch-Spitzen, Tags, Verzweigungen und Merges – ideal für den Überblick.
-- **Branch-Liste** mit ↑/↓ (ahead/behind gegenüber Upstream) und „gelöscht“, wenn der Upstream weg ist. Klick = zum Commit springen, Doppelklick = Branch hervorheben.
+- **Nur Graph** (Taste `G`): blendet Commit-Texte, Autor, Datum und Hash aus und zeigt nur den Graphen mit Branch-Namen und Abzweigungen. Fährst du mit der Maus über eine Zeile, erscheint die Commit-Nachricht.
+- **Nur Struktur**: zeigt nur Branch-Spitzen, Tags, Abzweigpunkte und Merges. Wie viele Commits dazwischen ausgeblendet sind, steht als `⋯ n` daneben. Zusammen mit „Nur Graph“ ist das die kompakteste Übersicht.
+- **Wo wurde abgezweigt?** Abzweigpunkte sind im Graphen mit einem gestrichelten Ring und dem Label `⑂ branchname` markiert. In der Branch-Liste steht bei jedem Branch, von welchem Branch er an welchem Commit abgezweigt ist und wie viele Commits seitdem dazukamen. Ein Klick darauf springt zum Abzweigpunkt. Auch die Commit-Details zeigen die Abzweigungen.
+- **Branch-Liste** mit ↑/↓ (ahead/behind gegenüber Upstream) und „gelöscht“, wenn der Upstream weg ist.
+- **Branch-Fokus**: Klick auf einen Branch in der Liste oder auf sein Label im Graphen. Alle Commits, die zum Branch gehören, werden kräftig gezeigt. An seiner Spitze erscheint eine gestrichelte Trennlinie mit „Ende von main · Datum des letzten Commits“. Neuere Commits, die auf dem Branch aufbauen (**Fortsetzung**, z. B. ein Branch, der von seiner Spitze aus weitergeführt wurde), werden pink-violett markiert; das Label zeigt „↗ weiter in &lt;branch&gt; +n“ (Klick springt zu dessen Spitze), und in der Branch-Liste steht bei diesen Branches „↗ führt fort“. Alles andere darüber, was nicht im Branch enthalten ist, wird abgedunkelt und schraffiert („▲ n nicht enthalten“). Erneut klicken, ✕ oder Esc hebt den Fokus auf.
 - **Commit-Details**: Nachricht, Autor, Eltern, „Enthalten in Branches“, geänderte Dateien.
-- **Suche** (Strg+F, Enter = nächster Treffer), **Fetch**-Knopf, **F5** zum Neuladen; beim Zurückkehren ins Fenster wird automatisch aktualisiert.
-- Die App ändert nichts an deinen Repos – sie liest nur (einzige Ausnahme: der Fetch-Knopf).
+- **Suche** (Strg+F, Enter = nächster Treffer), **Fetch**-Knopf, **F5** zum Neuladen; beim Zurückkehren ins Fenster und jede Minute im Hintergrund wird automatisch aktualisiert (nur lokal, ohne Fetch).
+- **KI-Assistent** (Knopf **✦ KI** oder `Strg+K`): Chat, in dem du Befehle oder Aufgaben eingibst („lege Branch feature/x an“, „committe alles mit passender Nachricht“, „welche Branches sind schon gemergt?“). Claude Code führt sie im gewählten Repository aus, der Graph aktualisiert sich danach automatisch.
+  - Lesende Git-Befehle (`status`, `log`, `diff`, `show`, `branch -a` …) und das Lesen von Dateien laufen sofort.
+  - Alles andere (commit, push, checkout, reset, Dateiänderungen …) erscheint als Karte mit **Ausführen**/**Ablehnen**. Bei Dateiänderungen siehst du vorher den Diff.
+  - **Erklärungen nach ASD-STE100** (Simplified Technical English) in einem Kasten unter jedem Befehl: zuerst die Kurzbeschreibung der KI, wartet ein Befehl auf Bestätigung, wird sie automatisch durch eine ausführliche Erklärung ersetzt (Parts / Result / Undo). Bei allen anderen Befehlen über „Ausführlich erklären“.
+  - **Rückfrage / Ändern**: Statt nur Ausführen oder Ablehnen kannst du bei einem wartenden Befehl eine Frage stellen oder eine Änderung wünschen. Der Befehl wird dann nicht ausgeführt; die KI antwortet und schlägt ihn bei Bedarf angepasst erneut vor.
+  - Rückfragen der KI erscheinen als Auswahlknöpfe.
+  - „ohne Rückfrage“ im Chatkopf führt alles direkt aus (pro Repo, mit Sicherheitsabfrage). ⟲ startet einen neuen Chat, „■ Stopp“ bricht ab.
+  - **Anmeldung in der App**: Der Konto-Knopf 👤 im Chat-Kopf zeigt, ob du bei Claude angemeldet bist (grüner/roter Punkt), mit welchem Konto, Plan und bis wann. Darüber meldest du dich an (Claude-Abo oder API-Konto/Console), wechselst das Konto oder meldest dich ab. Beim Anmelden öffnet sich der Browser; falls nicht, gibt es einen Link und ein Feld für den Code. Bei einem Anmeldefehler im Chat erscheint direkt „Jetzt anmelden“.
+  - Voraussetzung: [Claude Code](https://claude.com/claude-code) ist installiert (`claude` im `PATH` oder unter `%USERPROFILE%\.local\bin`). Anmelden geht in der App oder im Terminal mit `claude auth login`.
+- Ohne den KI-Assistenten ändert die App nichts an deinen Repos – sie liest nur (einzige Ausnahme: der Fetch-Knopf).
 
 ## Starten mit Pfad
 
