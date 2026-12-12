@@ -44,6 +44,25 @@
   const HL = PALETTE.map(hueLight);
   const SIMILAR = HL.map((a) => HL.map((b) => simHL(a, b)));
 
+  /**
+   * Palettenplatz für eine neue Spur: möglichst verschieden von den gleichzeitig
+   * sichtbaren Spuren (active: [{ s: Platz, near: direkter Nachbar? }]), bei
+   * Gleichstand der am längsten nicht benutzte.
+   */
+  function bestSlot(active, lastUsed, counter) {
+    let best = 0;
+    let bestScore = Infinity;
+    for (let s = 0; s < PALETTE.length; s++) {
+      let score = (lastUsed[s] + 1) / (counter + 1);
+      for (const a of active) {
+        if (a.s === s) score += 100;
+        score += SIMILAR[s][a.s] * (a.near ? 20 : 4);
+      }
+      if (score < bestScore) { bestScore = score; best = s; }
+    }
+    return best;
+  }
+
   function computeLayout(commits) {
     const index = new Map();
     commits.forEach((c, i) => index.set(c.hash, i));
@@ -64,16 +83,7 @@
       for (let j = 0; j < lanes.length; j++) {
         if (lanes[j] != null && j !== col && laneColor[j] != null) active.push({ s: slots[laneColor[j]], near: Math.abs(j - col) <= 1 });
       }
-      let best = 0;
-      let bestScore = Infinity;
-      for (let s = 0; s < PALETTE.length; s++) {
-        let score = (lastUsed[s] + 1) / (colorCounter + 1); // lange nicht benutzt = besser
-        for (const a of active) {
-          if (a.s === s) score += 100;
-          score += SIMILAR[s][a.s] * (a.near ? 20 : 4);
-        }
-        if (score < bestScore) { bestScore = score; best = s; }
-      }
+      const best = bestSlot(active, lastUsed, colorCounter);
       const idx = colorCounter++;
       slots[idx] = best;
       lastUsed[best] = idx;
@@ -169,6 +179,152 @@
     }
 
     return { rows, maxCol, palette: PALETTE, slots };
+  }
+
+  const BASE_NAMES = ['main', 'master', 'trunk', 'develop', 'dev'];
+
+  /** Wählt den Hauptbranch, der Spalte 0 bekommt. */
+  function pickBase(branches, head) {
+    for (const n of BASE_NAMES) {
+      const b = branches.find((x) => !x.remote && x.name === n);
+      if (b) return b;
+    }
+    for (const n of BASE_NAMES) {
+      const b = branches.find((x) => x.remote && x.name.replace(/^[^/]+\//, '') === n);
+      if (b) return b;
+    }
+    return branches.find((x) => !x.remote && x.name === head) || branches[0] || null;
+  }
+
+  /**
+   * Branch-Spuren-Layout: Jeder Branch bekommt eine eigene Spur, die an seinem
+   * Abzweigpunkt vom Elternbranch abgeht – auch bei linearer Historie.
+   * Commits gehören dem ersten Branch (Hauptbranch zuerst), dessen
+   * First-Parent-Kette sie erreicht.
+   */
+  function computeBranchLayout(commits, branches = [], head = '') {
+    const n = commits.length;
+    const index = new Map();
+    commits.forEach((c, i) => index.set(c.hash, i));
+    const owner = new Int32Array(n).fill(-1);
+    const chains = []; // { rows:[], name }
+
+    const claim = (startRow, name) => {
+      if (owner[startRow] !== -1) return;
+      const id = chains.length;
+      const ch = { id, rows: [], name };
+      let i = startRow;
+      while (i != null && owner[i] === -1) {
+        owner[i] = id;
+        ch.rows.push(i);
+        const p = commits[i].parents[0];
+        i = p != null ? index.get(p) : undefined;
+      }
+      chains.push(ch);
+    };
+
+    const visible = branches.filter((b) => index.has(b.hash));
+    const base = pickBase(visible, head);
+    if (base) claim(index.get(base.hash), base.name);
+    // Lokale vor Remote-Branches, ältere Tips zuerst (so zweigen neuere von älteren ab)
+    const rest = visible
+      .filter((b) => b !== base)
+      .sort((a, b) => (a.remote - b.remote) || (index.get(b.hash) - index.get(a.hash)));
+    for (const b of rest) claim(index.get(b.hash), b.name);
+    for (let i = 0; i < n; i++) if (owner[i] === -1) claim(i, null);
+
+    // Ausdehnung jeder Spur bestimmen
+    for (const ch of chains) {
+      ch.tip = ch.rows[0];
+      ch.last = ch.rows[ch.rows.length - 1];
+      const p = commits[ch.last].parents[0];
+      ch.forkRow = p != null && index.has(p) ? index.get(p) : -1;
+      ch.missingParent = p != null && !index.has(p);
+      ch.mergeTop = ch.tip;
+    }
+    // Merges aus anderen Spuren ziehen die Spur nach oben
+    for (let i = 0; i < n; i++) {
+      const ps = commits[i].parents;
+      for (let k = 1; k < ps.length; k++) {
+        const r = index.get(ps[k]);
+        if (r == null) continue;
+        const ch = chains[owner[r]];
+        if (ch.id !== owner[i] && i < ch.mergeTop) ch.mergeTop = i;
+      }
+    }
+
+    // Spalten vergeben: Hauptbranch in 0, Rest per Intervall-Packing
+    const colIntervals = []; // je Spalte Liste [top,bottom]
+    const fits = (c, top, bottom) => !(colIntervals[c] || []).some(([t, b]) => !(bottom < t || top > b));
+    const order = chains.slice(1).sort((a, b) => a.mergeTop - b.mergeTop || a.id - b.id);
+    if (chains.length) {
+      chains[0].col = 0;
+      colIntervals[0] = [[chains[0].mergeTop, n]];
+    }
+    let maxCol = 0;
+    for (const ch of order) {
+      const top = ch.mergeTop;
+      const bottom = ch.forkRow !== -1 ? ch.forkRow : ch.last;
+      let c = 1;
+      while (!fits(c, top, bottom)) c++;
+      (colIntervals[c] = colIntervals[c] || []).push([top, bottom]);
+      ch.col = c;
+      maxCol = Math.max(maxCol, c);
+    }
+    // Farben: Farbindex = Spur-Nummer; jede Spur bekommt einen Palettenplatz, der sich
+    // von den Spuren unterscheidet, die gleichzeitig (überlappende Zeilen) zu sehen sind.
+    const slots = [];
+    const lastUsed = new Array(PALETTE.length).fill(-1);
+    const span = (ch) => [ch.mergeTop, ch.forkRow !== -1 ? ch.forkRow : ch.last];
+    const colored = [];
+    [chains[0], ...order].filter(Boolean).forEach((ch, k) => {
+      const [top, bottom] = span(ch);
+      const active = [];
+      for (const o of colored) {
+        const [t, b] = span(o);
+        if (bottom < t || top > b) continue;
+        active.push({ s: slots[o.id], near: Math.abs(o.col - ch.col) <= 1 });
+      }
+      const s = bestSlot(active, lastUsed, k);
+      slots[ch.id] = s;
+      lastUsed[s] = k;
+      colored.push(ch);
+    });
+    chains.forEach((ch, i) => { ch.color = i; });
+
+    const rows = commits.map((c, i) => {
+      const ch = chains[owner[i]];
+      return { col: ch.col, color: ch.color, segments: [], stubs: [], merge: c.parents.length > 1, lane: ch.name };
+    });
+
+    for (const ch of chains) {
+      // senkrechte Linie in der eigenen Spalte: ab dem obersten Merge (bzw. Tip)
+      // bis kurz vor den Abzweigpunkt
+      const start = ch.mergeTop < ch.tip ? ch.mergeTop + 1 : ch.tip;
+      const end = ch.forkRow !== -1 ? ch.forkRow - 1 : ch.last;
+      // froms: Commits, zu denen die Linie gehört (für den Branch-Fokus)
+      for (let i = start; i < end; i++) rows[i].segments.push({ x1: ch.col, x2: ch.col, color: ch.color, froms: ch.rows });
+      // Abzweigung: in die Spur des Eltern-Commits einmünden
+      if (ch.forkRow !== -1) {
+        const pc = rows[ch.forkRow].col;
+        rows[ch.forkRow - 1].segments.push({ x1: ch.col, x2: pc, color: ch.color, froms: [ch.last] });
+      } else if (ch.missingParent) {
+        rows[ch.last].stubs.push({ color: ch.color, froms: [ch.last] });
+      }
+    }
+    // Merge-Kanten
+    for (let i = 0; i < n; i++) {
+      const ps = commits[i].parents;
+      for (let k = 1; k < ps.length; k++) {
+        const r = index.get(ps[k]);
+        if (r == null) { rows[i].stubs.push({ color: rows[i].color + k, froms: [i] }); continue; }
+        const ch = chains[owner[r]];
+        if (ch.id === owner[i]) continue;
+        rows[i].segments.push({ x1: rows[i].col, x2: ch.col, color: ch.color, froms: [i] });
+      }
+    }
+
+    return { rows, maxCol, palette: PALETTE, slots, baseName: base ? base.name : null };
   }
 
   /** Alle Vorfahren eines Commits inkl. ihm selbst (innerhalb der geladenen Commits). */
@@ -400,7 +556,7 @@
     return { owner, ghosts };
   }
 
-  const api = { similarity, parseMergeSubject, computeLayout, sinkEmptyCommits, inferBranches, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
+  const api = { similarity, parseMergeSubject, computeLayout, computeBranchLayout, sinkEmptyCommits, inferBranches, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GraphLayout = api;
 })(typeof window !== 'undefined' ? window : globalThis);

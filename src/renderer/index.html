@@ -56,6 +56,14 @@
           <button data-view="graph">⑂ Nur Graph</button>
           <button data-view="diagram" title="Zoombares Diagramm: jeder Commit als Punkt, alle Abzweigungen (Taste D)">◈ Diagramm</button>
         </div>
+        <label class="toggle" title="Jeder Branch bekommt eine eigene Spur, die an seinem Abzweigpunkt abgeht – auch wenn die Historie linear ist">
+          <input type="checkbox" id="opt-lanes" checked />
+          <span>Abzweigungen</span>
+        </label>
+        <label class="toggle" title="Kompakte Darstellung: niedrigere Zeilen, zusammengefasste Branch-Labels, ohne Autor-Spalte">
+          <input type="checkbox" id="opt-compact" />
+          <span>Kompakt</span>
+        </label>
         <label class="toggle" title="Zeigt nur Commits mit Branch/Tag sowie Abzweig- und Merge-Punkte; dazwischenliegende Commits werden ausgeblendet">
           <input type="checkbox" id="opt-simplify" />
           <span>Nur Struktur</span>

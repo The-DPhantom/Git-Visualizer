@@ -1,16 +1,26 @@
 'use strict';
 
 (() => {
-  // Zeilenhöhe / Spurbreite hängen von der Ansicht ab (Liste vs. nur Graph)
-  const SIZES = { list: { row: 30, lane: 18 }, graph: { row: 28, lane: 28 }, diagram: { row: 30, lane: 18 } };
+  // Zeilenhöhe / Spurbreite / Knotengröße hängen von der Ansicht (Liste / nur Graph / Diagramm) und vom Kompaktmodus ab.
+  // Die Diagramm-Ansicht zeichnet selbst; ihre Werte gelten nur für die (dann verborgene) Liste.
+  const SIZES = {
+    list: { row: 30, lane: 18, pad: 10, node: 5 },
+    graph: { row: 28, lane: 28, pad: 10, node: 5 },
+    diagram: { row: 30, lane: 18, pad: 10, node: 5 },
+    listCompact: { row: 22, lane: 13, pad: 6, node: 3.8 },
+    graphCompact: { row: 22, lane: 20, pad: 6, node: 3.8 },
+    diagramCompact: { row: 22, lane: 13, pad: 6, node: 3.8 },
+  };
   let ROW_H = SIZES.list.row;
   let LANE_W = SIZES.list.lane;
-  const GRAPH_PAD = 10;
+  let GRAPH_PAD = SIZES.list.pad;
+  let NODE_R = SIZES.list.node;
   const TOP_PAD = 16; // Luft über der ersten Zeile, damit Markierungen dort nicht abgeschnitten werden
   const MAX_LANES = 40;
   const OVERSCAN = 15;
+  const MAX_REFS_COMPACT = 2;
   const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
-  const { similarity, parseMergeSubject, computeLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
+  const { similarity, parseMergeSubject, computeLayout, computeBranchLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -18,6 +28,7 @@
     branchList: $('branch-list'), branchFilter: $('branch-filter'), branchCount: $('branch-count'),
     repoName: $('repo-name'), repoMeta: $('repo-meta'),
     search: $('search'), simplify: $('opt-simplify'), content: $('opt-content'), remotes: $('opt-remotes'), limit: $('opt-limit'),
+    lanes: $('opt-lanes'), compact: $('opt-compact'),
     fetch: $('btn-fetch'), refresh: $('btn-refresh'),
     viewport: $('viewport'), spacer: $('spacer'), svg: $('graph-svg'), rows: $('rows'),
     placeholder: $('placeholder'), placeholderText: $('placeholder-text'),
@@ -356,8 +367,8 @@
       if (els.content.checked) data.commits = sinkEmptyCommits(data.commits);
 
       state.data = data;
-      state.layout = computeLayout(data.commits);
       state.rowByHash = new Map(data.commits.map((c, i) => [c.hash, i]));
+      state.layout = buildLayout(data);
       computeLaneOverrides();
       state.selected = prevSelectedHash && state.rowByHash.has(prevSelectedHash) ? state.rowByHash.get(prevSelectedHash) : -1;
       if (state.highlight) {
@@ -395,6 +406,39 @@
     } finally {
       state.loading = false;
     }
+  }
+
+  function buildLayout(data) {
+    if (!els.lanes.checked) return computeLayout(data.commits);
+    const branches = data.branches.filter((b) => !b.remote || els.remotes.checked);
+    return computeBranchLayout(data.commits, branches, data.head);
+  }
+
+  /** Layout neu berechnen, ohne Git erneut zu fragen. */
+  function relayout() {
+    if (!state.data) return;
+    state.layout = buildLayout(state.data);
+    computeLaneOverrides();
+    if (state.highlight) {
+      const b = state.data.branches.find((x) => x.name === state.highlight.name)
+        || (deletedShown(state.highlight.name) ? state.deleted.get(state.highlight.name) : null);
+      state.highlight = b ? makeHighlight(b) : null;
+    }
+    renderBranches();
+    layoutViewport();
+    renderVisible();
+  }
+
+  /** Größen aus Ansicht (Liste/Graph) und Kompaktmodus übernehmen. */
+  function applyDensity() {
+    const compact = els.compact.checked;
+    const s = SIZES[state.view + (compact ? 'Compact' : '')];
+    ROW_H = s.row;
+    LANE_W = s.lane;
+    GRAPH_PAD = s.pad;
+    NODE_R = s.node;
+    document.body.classList.toggle('compact', compact);
+    document.documentElement.style.setProperty('--row-h', `${ROW_H}px`);
   }
 
   function cleanErr(err) {
@@ -973,18 +1017,19 @@
       const y = yOf(i);
       const col = colorOf(r.color);
       const op = hl && !inFocus(c.hash) ? ' opacity="0.3"' : '';
+      const k = NODE_R / 5; // Knotengröße (kleiner im Kompaktmodus)
       // Fortsetzung des fokussierten Branches: farbiger Ring
-      if (cont?.has(c.hash)) svg += `<circle cx="${x}" cy="${y}" r="8.5" fill="${CONT_COLOR}" fill-opacity="0.18" stroke="${CONT_COLOR}" stroke-width="1.8"/>`;
+      if (cont?.has(c.hash)) svg += `<circle cx="${x}" cy="${y}" r="${8.5 * k}" fill="${CONT_COLOR}" fill-opacity="0.18" stroke="${CONT_COLOR}" stroke-width="1.8"/>`;
       const isHead = c.refs.some((x) => x.type === 'head');
-      if (isHead) svg += `<circle cx="${x}" cy="${y}" r="8.5" fill="none" stroke="#ffffff" stroke-width="1.5"${op}/>`;
-      if (r.merge) svg += `<circle cx="${x}" cy="${y}" r="4.5" fill="#0f1117" stroke="${col}" stroke-width="2.2"${op}/>`;
-      else svg += `<circle cx="${x}" cy="${y}" r="${isHead ? 5.5 : 5}" fill="${col}" stroke="#0f1117" stroke-width="2"${op}/>`;
+      if (isHead) svg += `<circle cx="${x}" cy="${y}" r="${8.5 * k}" fill="none" stroke="#ffffff" stroke-width="1.5"${op}/>`;
+      if (r.merge) svg += `<circle cx="${x}" cy="${y}" r="${4.5 * k}" fill="#0f1117" stroke="${col}" stroke-width="2.2"${op}/>`;
+      else svg += `<circle cx="${x}" cy="${y}" r="${(isHead ? 5.5 : 5) * k}" fill="${col}" stroke="#0f1117" stroke-width="2"${op}/>`;
       const forked = forksAt(c.hash);
       if (forked.length) {
         // Abzweigpunkt: gestrichelter Ring in der Farbe des abzweigenden Branches
-        svg += `<circle cx="${x}" cy="${y}" r="9" fill="none" stroke="${branchColor(forked[0])}" stroke-width="1.6" stroke-dasharray="3 2"${op}/>`;
+        svg += `<circle cx="${x}" cy="${y}" r="${9 * k}" fill="none" stroke="${branchColor(forked[0])}" stroke-width="1.6" stroke-dasharray="3 2"${op}/>`;
       }
-      if (i === state.selected) svg += `<circle cx="${x}" cy="${y}" r="11.5" fill="none" stroke="${col}" stroke-width="1" opacity="0.8"/>`;
+      if (i === state.selected) svg += `<circle cx="${x}" cy="${y}" r="${11.5 * k}" fill="none" stroke="${col}" stroke-width="1" opacity="0.8"/>`;
     }
     els.svg.innerHTML = svg;
 
@@ -1023,16 +1068,7 @@
     div.style.top = `${i * ROW_H}px`;
     div.dataset.row = i;
 
-    const refs = c.refs
-      .filter((x) => x.type !== 'remote' || els.remotes.checked)
-      .map((x) => {
-        if (x.type === 'head') return x.detached ? '<span class="ref head" title="HEAD (detached)">HEAD</span>' : '';
-        if (x.type === 'local') return `<span class="ref local${x.current ? ' current' : ''}" data-focus="${esc(x.name)}" style="background:${customColor(x.name) || color}" title="${x.current ? 'Aktueller Branch: ' : 'Branch: '}${esc(x.name)} – Klick: Branch fokussieren">${x.current ? '⎇ ' : ''}${esc(x.name)}</span>`;
-        if (x.type === 'remote') return `<span class="ref remote" data-focus="${esc(x.name)}" style="color:${customColor(x.name) || color};border-color:${customColor(x.name) || color}" title="Remote-Branch ${esc(x.name)} – Klick: Branch fokussieren">☁ ${esc(x.name)}</span>`;
-        if (x.type === 'tag') return `<span class="ref tag" title="Tag">${I('tag')}${esc(x.name)}</span>`;
-        return '';
-      })
-      .join('');
+    const refs = refChips(c.refs, color, r.lane || state.owner.get(c.hash)?.name);
 
     const forkBadges = forksAt(c.hash)
       .map((n) => {
@@ -1063,6 +1099,53 @@
       <div class="c-date" title="${esc(dtf.format(c.time))}">${esc(relTime(c.time))}</div>
       <div class="c-hash">${short(c.hash)}</div>`;
     return div;
+  }
+
+  /**
+   * Branch-Labels einer Zeile. Ein lokaler Branch und sein gleichnamiger
+   * Remote-Branch auf demselben Commit werden zu einem Label zusammengefasst.
+   * Im Kompaktmodus werden weitere Labels hinter „+N“ versteckt.
+   */
+  function refChips(rawRefs, color, laneName) {
+    const showRemotes = els.remotes.checked;
+    const locals = new Set(rawRefs.filter((x) => x.type === 'local').map((x) => x.name));
+    const synced = new Map(); // lokaler Name -> Remote-Namen
+    const items = [];
+    for (const x of rawRefs) {
+      if (x.type === 'remote') {
+        if (!showRemotes) continue;
+        const localName = x.name.replace(/^[^/]+\//, '');
+        if (locals.has(localName)) {
+          if (!synced.has(localName)) synced.set(localName, []);
+          synced.get(localName).push(x.name);
+          continue;
+        }
+      }
+      if (x.type === 'head' && !x.detached) continue;
+      items.push(x);
+    }
+    // Branch der Spur und aktueller Branch zuerst
+    const prio = (x) => (x.current ? 0 : x.name === laneName || x.name?.replace(/^[^/]+\//, '') === laneName ? 1 : x.type === 'local' ? 2 : x.type === 'tag' ? 3 : 4);
+    items.sort((a, b) => prio(a) - prio(b));
+
+    const chip = (x) => {
+      if (x.type === 'head') return '<span class="ref head" title="HEAD (detached)">HEAD</span>';
+      const bc = customColor(x.name) || color;
+      if (x.type === 'local') {
+        const rem = synced.get(x.name);
+        const title = `${x.current ? 'Aktueller Branch: ' : 'Branch: '}${x.name}${rem ? `\nGleicher Stand auf: ${rem.join(', ')}` : ''} – Klick: Branch fokussieren`;
+        return `<span class="ref local${x.current ? ' current' : ''}" data-focus="${esc(x.name)}" style="background:${bc}" title="${esc(title)}">${x.current ? '⎇ ' : ''}${esc(x.name)}${rem ? ' <span class="ref-cloud">☁</span>' : ''}</span>`;
+      }
+      if (x.type === 'remote') return `<span class="ref remote" data-focus="${esc(x.name)}" style="color:${bc};border-color:${bc}" title="Remote-Branch ${esc(x.name)} – Klick: Branch fokussieren">☁ ${esc(x.name)}</span>`;
+      if (x.type === 'tag') return `<span class="ref tag" title="Tag: ${esc(x.name)}">${I('tag')}${esc(x.name)}</span>`;
+      return '';
+    };
+
+    if (!els.compact.checked || items.length <= MAX_REFS_COMPACT + 1) return items.map(chip).join('');
+    const shown = items.slice(0, MAX_REFS_COMPACT);
+    const hidden = items.slice(MAX_REFS_COMPACT);
+    const more = hidden.map((x) => (x.type === 'head' ? 'HEAD' : x.name)).join('\n');
+    return shown.map(chip).join('') + `<span class="ref more" title="${esc(more)}">+${hidden.length}</span>`;
   }
 
   // ---------- Auswahl & Details ----------
@@ -1530,13 +1613,11 @@
   function setView(view, { keepPosition = true } = {}) {
     const anchor = keepPosition ? els.viewport.scrollTop / ROW_H : 0;
     state.view = view;
-    ROW_H = SIZES[view].row;
-    LANE_W = SIZES[view].lane;
+    applyDensity();
     document.body.classList.toggle('graph-mode', view === 'graph');
     document.body.classList.toggle('diagram-mode', view === 'diagram');
     $('diagram').classList.toggle('hidden', view !== 'diagram');
     if (view === 'diagram') window.Diagram?.show();
-    document.documentElement.style.setProperty('--row-h', `${ROW_H}px`);
     els.viewBtns.forEach((b) => b.classList.toggle('active', b.dataset.view === view));
     savePrefs();
     if (!state.data) return;
@@ -1574,6 +1655,26 @@
     })
   );
   els.branchFilter.addEventListener('input', renderBranches);
+
+  // Ansichtsoptionen merken
+  const VIEW_KEY = 'gbv.view';
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) || '{}');
+    if (typeof v.lanes === 'boolean') els.lanes.checked = v.lanes;
+    if (typeof v.compact === 'boolean') els.compact.checked = v.compact;
+  } catch { /* ignorieren */ }
+  const saveView = () => localStorage.setItem(VIEW_KEY, JSON.stringify({ lanes: els.lanes.checked, compact: els.compact.checked }));
+  applyDensity();
+
+  els.lanes.addEventListener('change', () => { saveView(); relayout(); });
+  els.compact.addEventListener('change', () => {
+    const anchor = state.selected >= 0 ? state.selected : Math.floor(els.viewport.scrollTop / ROW_H);
+    saveView();
+    applyDensity();
+    relayout();
+    if (state.selected >= 0) selectRow(state.selected, { center: true });
+    else els.viewport.scrollTop = anchor * ROW_H;
+  });
 
   let searchTimer;
   els.search.addEventListener('input', () => {

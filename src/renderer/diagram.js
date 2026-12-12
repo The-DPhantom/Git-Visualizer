@@ -35,13 +35,22 @@
   const App = () => window.App;
   const active = () => document.body.classList.contains('diagram-mode');
 
+  // Kompaktmodus (Schalter „Kompakt“): engere Abstände, kleinere Punkte und Schrift
+  const compact = () => document.body.classList.contains('compact');
+  const CF = () => (compact() ? 0.72 : 1);
+  const RG = () => opt.rowGap * CF();
+  const LG = () => opt.laneGap * CF();
+  const DOT = () => opt.dot * (compact() ? 0.8 : 1);
+  const FS = () => (compact() ? 10.5 : 11.5);
+  let lastCF = CF();
+
   // ---------- Koordinaten ----------
   const n = () => App()?.getData()?.commits.length || 0;
   /** Weltkoordinaten eines (ggf. gebrochenen) Zeilen-/Spurwerts. */
   function world(row, col) {
     return opt.orient === 'v'
-      ? { x: col * opt.laneGap, y: row * opt.rowGap }
-      : { x: (n() - 1 - row) * opt.rowGap, y: col * opt.laneGap };
+      ? { x: col * LG(), y: row * RG() }
+      : { x: (n() - 1 - row) * RG(), y: col * LG() };
   }
   const toScreen = (p) => ({ x: p.x * view.k + view.tx, y: p.y * view.k + view.ty });
   const S = (row, col) => toScreen(world(row, col));
@@ -49,13 +58,13 @@
   function screenToRC(sx, sy) {
     const wx = (sx - view.tx) / view.k, wy = (sy - view.ty) / view.k;
     return opt.orient === 'v'
-      ? { row: wy / opt.rowGap, col: wx / opt.laneGap }
-      : { row: n() - 1 - wx / opt.rowGap, col: wy / opt.laneGap };
+      ? { row: wy / RG(), col: wx / LG() }
+      : { row: n() - 1 - wx / RG(), col: wy / LG() };
   }
   function worldSize() {
     const L = App().getLayout();
-    const rows = Math.max(n() - 1, 0) * opt.rowGap;
-    const lanes = (L?.maxCol || 0) * opt.laneGap;
+    const rows = Math.max(n() - 1, 0) * RG();
+    const lanes = (L?.maxCol || 0) * LG();
     return opt.orient === 'v' ? { w: lanes, h: rows } : { w: rows, h: lanes };
   }
 
@@ -83,7 +92,7 @@
   /** Alle Spuren (Abzweigungen) füllen die Breite bzw. Höhe, Start beim neuesten Commit. */
   function fitLanes() {
     const L = App().getLayout();
-    const lanes = Math.max(L?.maxCol || 0, 1) * opt.laneGap;
+    const lanes = Math.max(L?.maxCol || 0, 1) * LG();
     const avail = opt.orient === 'v' ? W - 100 - (opt.labels || opt.texts ? 300 : 0) : H - 200;
     toNewest(clampK(Math.min(3, Math.max(0.3, avail / lanes))));
   }
@@ -165,7 +174,7 @@
     const corners = [screenToRC(0, 0), screenToRC(W, H)];
     const rMin = Math.max(0, Math.floor(Math.min(corners[0].row, corners[1].row)) - 2);
     const rMax = Math.min(total - 1, Math.ceil(Math.max(corners[0].row, corners[1].row)) + 2);
-    const r = Math.max(1.5, opt.dot * Math.min(view.k, 1.6));
+    const r = Math.max(1.5, DOT() * Math.min(view.k, 1.6));
     const lw = Math.max(1, Math.min(3.2, 2 * Math.sqrt(view.k)));
 
     // --- Linien ---
@@ -222,7 +231,7 @@
     // --- Punkte (bei sehr kleinem Zoom nur Auswahl, HEAD und Branch-Spitzen) ---
     const BG = '#0f1117';
     const circle = (x, y, rad) => { ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); };
-    const sparse = opt.rowGap * view.k < 2.5;
+    const sparse = RG() * view.k < 2.5;
     for (let i = rMin; i <= rMax; i++) {
       const row = L.rows[i];
       const c = d.commits[i];
@@ -295,15 +304,15 @@
 
   function drawLabels(d, L, ui, rMin, rMax, r, inFocus) {
     const A = App();
-    const pitch = opt.rowGap * view.k; // Abstand zweier Commits auf dem Bildschirm
+    const pitch = RG() * view.k; // Abstand zweier Commits auf dem Bildschirm
     const showTexts = opt.texts && (opt.orient === 'v' ? pitch >= 15 : pitch >= 90);
     if (!opt.labels && !showTexts) return;
-    ctx.font = '600 11.5px "Segoe UI", system-ui, sans-serif';
+    ctx.font = `600 ${FS()}px "Segoe UI", system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
     const taken = []; // belegte Rechtecke
     const free = (x, y, w, h) => !taken.some((t) => x < t.x + t.w && x + w > t.x && y < t.y + t.h && y + h > t.y);
     // rechter Rand des Graphen (vertikal): dort beginnt die Textspalte
-    const graphRight = view.tx + (L.maxCol * opt.laneGap) * view.k + r + 14;
+    const graphRight = view.tx + (L.maxCol * LG()) * view.k + r + 14;
 
     for (let i = rMin; i <= rMax; i++) {
       const row = L.rows[i];
@@ -331,7 +340,7 @@
       let y = opt.orient === 'v' ? p.y : p.y - r - 14;
       for (const pill of pills) {
         const w = Math.min(ctx.measureText(pill.text).width + 14, 260);
-        const h = 19;
+        const h = compact() ? 16 : 19;
         const px = opt.orient === 'v' ? x : x;
         if (!free(px, y - h / 2, w, h)) {
           if (opt.orient === 'h') { y -= h + 3; if (!free(px, y - h / 2, w, h)) continue; } else continue;
@@ -351,7 +360,7 @@
       }
       // Commit-Text
       if (showTexts) {
-        ctx.font = '12.5px "Segoe UI", system-ui, sans-serif';
+        ctx.font = `${FS() + 1}px "Segoe UI", system-ui, sans-serif`;
         ctx.fillStyle = row.merge ? '#8b93a7' : '#c9cedb';
         if (opt.orient === 'v') {
           const tx = Math.max(x + 6, graphRight);
@@ -365,7 +374,7 @@
           ctx.fillText(fitText(c.subject, maxW), p.x, p.y + r + 14);
           ctx.textAlign = 'left';
         }
-        ctx.font = '600 11.5px "Segoe UI", system-ui, sans-serif';
+        ctx.font = `600 ${FS()}px "Segoe UI", system-ui, sans-serif`;
       }
     }
     ctx.globalAlpha = 1;
@@ -388,7 +397,7 @@
     const pad = 8;
     const scale = Math.min((MW - pad * 2) / Math.max(w, 1), (MH - pad * 2) / Math.max(h, 1));
     const ox = (MW - w * scale) / 2, oy = (MH - h * scale) / 2;
-    const key = `${d.commits.length}|${L.rows.length}|${opt.orient}|${opt.rowGap}|${opt.laneGap}|${A.getUi().highlight?.name || ''}`;
+    const key = `${d.commits.length}|${L.rows.length}|${opt.orient}|${RG()}|${LG()}|${A.getUi().highlight?.name || ''}`;
     if (!miniCache || miniCache.layout !== L || miniCache.key !== key) {
       const off = document.createElement('canvas');
       off.width = MW * mdpr; off.height = MH * mdpr;
@@ -430,7 +439,7 @@
     const L = App()?.getLayout();
     if (!L) return -1;
     const rc = screenToRC(sx, sy);
-    const r = Math.max(1.5, opt.dot * Math.min(view.k, 1.6));
+    const r = Math.max(1.5, DOT() * Math.min(view.k, 1.6));
     let best = -1, bestD = Math.max(r + 5, 9);
     for (let i = Math.max(0, Math.floor(rc.row) - 2); i <= Math.min(L.rows.length - 1, Math.ceil(rc.row) + 2); i++) {
       const p = S(i, L.rows[i].col);
@@ -586,6 +595,17 @@
       const L = A?.getLayout();
       const repo = A?.getRepo();
       if (L !== lastLayout) miniCache = null;
+      // Kompaktmodus umgeschaltet: Abstände ändern sich; oben links (unter der Werkzeugleiste)
+      // bleibt stehen, was dort war – dort beginnt der Graph mit dem neuesten Commit
+      const cf = CF();
+      if (lastCF !== cf) {
+        const r = cf / lastCF;
+        const ax = 50, ay = 80;
+        view.tx = ax - (ax - view.tx) * r;
+        view.ty = ay - (ay - view.ty) * r;
+        lastCF = cf;
+        miniCache = null;
+      }
       if (repo !== lastRepo && L) {
         lastRepo = repo;
         resize();

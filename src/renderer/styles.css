@@ -152,6 +152,17 @@ button { font: inherit; color: inherit; }
 .ref.remote { background: transparent; border: 1px solid; opacity: .9; }
 .ref.tag { background: #f2c94c22; color: #f2c94c; border: 1px solid #f2c94c55; }
 .ref.head { background: #fff; color: #0f1117; font-weight: 700; font-size: 10px; letter-spacing: .5px; }
+.ref .ref-cloud { opacity: .75; font-size: 10px; }
+.ref.more { background: var(--bg-3); color: var(--muted); border: 1px solid var(--line); cursor: default; }
+
+/* ---------- Kompaktmodus ---------- */
+body.compact .row { font-size: 12px; }
+body.compact .row .c-msg { gap: 4px; }
+body.compact .ref { font-size: 10.5px; line-height: 15px; padding: 0 5px; border-radius: 3px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
+body.compact .h-author, body.compact .c-author { display: none; }
+body.compact .h-date, body.compact .c-date { width: 100px; }
+body.compact .h-hash, body.compact .c-hash { width: 72px; }
+body.compact #graph-header > div, body.compact .row > div { padding: 0 6px; }
 
 .placeholder { position: absolute; inset: 28px 0 0 0; display: flex; align-items: center; justify-content: center; background: var(--bg); z-index: 5; }
 .ph-inner { text-align: center; color: var(--muted); }
