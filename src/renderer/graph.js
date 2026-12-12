@@ -268,7 +268,30 @@
     return out;
   }
 
-  const api = { computeLayout, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
+  /**
+   * Sortierung nach Inhalt: Leere Commits (c.emptyOf gesetzt, d.h. gleicher Dateistand
+   * wie ein Elternteil – typischerweise GitHub-PR-Merges) rücken direkt über ihren
+   * jüngsten Elternteil. Sie bringen nichts Neues, also sollen sie Branches mit echtem
+   * Mehr-Inhalt nicht nach unten drücken. Kinder bleiben immer über ihren Eltern.
+   */
+  function sinkEmptyCommits(commits) {
+    const list = commits.slice();
+    // von unten nach oben: Eltern sind schon an ihrem endgültigen Platz
+    for (let i = list.length - 1; i >= 0; i--) {
+      const c = list[i];
+      if (!c.emptyOf) continue;
+      let target = -1;
+      for (let k = i + 1; k < list.length; k++) {
+        if (c.parents.includes(list[k].hash)) { target = k; break; }
+      }
+      if (target <= i + 1) continue; // Eltern nicht geladen oder schon direkt darunter
+      list.splice(i, 1);
+      list.splice(target - 1, 0, c);
+    }
+    return list;
+  }
+
+  const api = { computeLayout, sinkEmptyCommits, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GraphLayout = api;
 })(typeof window !== 'undefined' ? window : globalThis);

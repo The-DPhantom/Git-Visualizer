@@ -9,14 +9,14 @@
   const MAX_LANES = 40;
   const OVERSCAN = 15;
   const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
-  const { computeLayout, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
+  const { computeLayout, sinkEmptyCommits, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
     repoList: $('repo-list'), repoEmpty: $('repo-empty'),
     branchList: $('branch-list'), branchFilter: $('branch-filter'), branchCount: $('branch-count'),
     repoName: $('repo-name'), repoMeta: $('repo-meta'),
-    search: $('search'), simplify: $('opt-simplify'), remotes: $('opt-remotes'), limit: $('opt-limit'),
+    search: $('search'), simplify: $('opt-simplify'), content: $('opt-content'), remotes: $('opt-remotes'), limit: $('opt-limit'),
     fetch: $('btn-fetch'), refresh: $('btn-refresh'),
     viewport: $('viewport'), spacer: $('spacer'), svg: $('graph-svg'), rows: $('rows'),
     placeholder: $('placeholder'), placeholderText: $('placeholder-text'),
@@ -172,6 +172,7 @@
         if (same) c.emptyOf = same;
       }
       if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set(forkPoints.keys()));
+      if (els.content.checked) data.commits = sinkEmptyCommits(data.commits);
 
       state.data = data;
       state.layout = computeLayout(data.commits);
@@ -398,7 +399,7 @@
     const contText = h.continuedBy.length
       ? ` · weitergeführt in ${h.continuedBy.map((c) => `${c.name} (+${c.added})`).join(', ')}`
       : h.cont.size ? ` · ${h.cont.size} Commit${h.cont.size === 1 ? '' : 's'} bauen darauf auf` : '';
-    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} andere neuere Commit${other === 1 ? '' : 's'}${equivText} · Esc zum Aufheben`;
+    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} Commit${other === 1 ? '' : 's'} darüber nicht enthalten${equivText} · Esc zum Aufheben`;
   }
 
   function equivLabel(h) {
@@ -819,7 +820,7 @@
 
   function savePrefs() {
     localStorage.setItem('prefs', JSON.stringify({
-      view: state.view, simplify: els.simplify.checked, remotes: els.remotes.checked, limit: els.limit.value,
+      view: state.view, simplify: els.simplify.checked, content: els.content.checked, remotes: els.remotes.checked, limit: els.limit.value,
     }));
   }
 
@@ -827,6 +828,7 @@
     try {
       const p = JSON.parse(localStorage.getItem('prefs') || '{}');
       if (typeof p.simplify === 'boolean') els.simplify.checked = p.simplify;
+      if (typeof p.content === 'boolean') els.content.checked = p.content;
       if (typeof p.remotes === 'boolean') els.remotes.checked = p.remotes;
       if (p.limit && [...els.limit.options].some((o) => o.value === p.limit)) els.limit.value = p.limit;
       setView(p.view === 'graph' ? 'graph' : 'list', { keepPosition: false });
@@ -838,7 +840,7 @@
   els.viewBtns.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 
   els.refresh.addEventListener('click', () => loadGraph());
-  [els.simplify, els.remotes, els.limit].forEach((el) =>
+  [els.simplify, els.content, els.remotes, els.limit].forEach((el) =>
     el.addEventListener('change', () => {
       savePrefs();
       loadGraph();
