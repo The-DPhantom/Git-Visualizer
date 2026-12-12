@@ -714,3 +714,24 @@ body.diagram-mode #graph-header, body.diagram-mode #viewport { visibility: hidde
 .dg-tip { position: absolute; max-width: 420px; padding: 7px 10px; background: #1b1f2af5; border: 1px solid var(--line);
   border-radius: 6px; font-size: 12.5px; line-height: 1.45; pointer-events: none; box-shadow: 0 4px 14px #0008; z-index: 2; }
 .dg-tip b { font-weight: 600; }
+
+/* ---------- Detail-Tab „Historie“ ---------- */
+.h-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.h-bar .segmented button { font-size: 12px; padding: 4px 9px; }
+.h-list { position: relative; }
+.h-group { margin: 10px 0 4px; font-size: 12px; }
+.h-group:first-child { margin-top: 0; }
+.h-item { position: relative; display: flex; gap: 10px; padding: 5px 6px 5px 4px; border-radius: 6px; cursor: pointer; }
+.h-item:hover { background: var(--bg-3); }
+.h-item.current { background: color-mix(in srgb, var(--bc) 14%, transparent); }
+.h-item.off { opacity: .55; }
+/* senkrechte Linie in Branch-Farbe, Punkte darauf */
+.h-item::before { content: ''; position: absolute; left: 10px; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--bc) 55%, transparent); }
+.h-dot { position: relative; z-index: 1; width: 10px; height: 10px; margin: 4px 2px 0 2px; flex-shrink: 0; border-radius: 50%; background: var(--bc); box-shadow: 0 0 0 2px var(--bg-2); }
+.h-dot.merge { background: var(--bg-2); border: 2px solid var(--bc); box-sizing: border-box; }
+.h-item.current .h-dot { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 4px var(--bc); }
+.h-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.h-subj { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.h-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.h-owner { color: var(--bc); }
+.h-more { margin-top: 8px; }

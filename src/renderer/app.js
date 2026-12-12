@@ -48,7 +48,7 @@
     laneOverride: new Map(), // Farbindex -> eigene Farbe
     deleted: new Map(), // Name -> gelöschter Branch { name, hash, pr, merge, commits }
     allByHash: new Map(), // alle geladenen Commits (auch bei „Nur Struktur“)
-    detailsTab: localStorage.getItem('detailsTab') === 'files' ? 'files' : 'overview',
+    detailsTab: ['files', 'history'].includes(localStorage.getItem('detailsTab')) ? localStorage.getItem('detailsTab') : 'overview',
   };
   // Globale Einstellungen (auch für chat.js / branches.js)
   window.AppSettings = { language: 'de', branchColors: {}, shownDeleted: {} };
@@ -1106,6 +1106,105 @@
     els.detailsBody.querySelectorAll('.d-tab').forEach((t) => t.classList.toggle('hidden', t.dataset.tab !== tab));
   }
 
+  // ---------- Detail-Tab „Historie“ ----------
+  const historyPrefs = (() => {
+    try { return { mode: 'line', order: 'desc', ...JSON.parse(localStorage.getItem('historyPrefs') || '{}') }; } catch { return { mode: 'line', order: 'desc' }; }
+  })();
+
+  /**
+   * Commits vor (und inkl.) c.
+   * mode 'line': erste Eltern – der Weg dieses Branches zurück bis zu seinem Ursprung.
+   * mode 'all':  alle Vorfahren, auch hineingemergte Commits, nach Datum.
+   * Nutzt alle geladenen Commits (auch die bei „Nur Struktur“ ausgeblendeten).
+   */
+  function historyOf(c, mode) {
+    const by = state.allByHash.size ? state.allByHash : new Map(state.data.commits.map((x) => [x.hash, x]));
+    const start = by.get(c.hash) || c;
+    const out = [];
+    let cut = false; // Historie reicht über die geladenen Commits hinaus
+    if (mode === 'line') {
+      const seen = new Set();
+      for (let cur = start; cur && !seen.has(cur.hash); cur = by.get(cur.parents[0])) {
+        seen.add(cur.hash);
+        out.push(cur);
+        if (cur.parents[0] && !by.has(cur.parents[0])) cut = true;
+      }
+      return { list: out, cut };
+    }
+    const seen = new Set();
+    const stack = [start.hash];
+    while (stack.length) {
+      const h = stack.pop();
+      if (seen.has(h)) continue;
+      seen.add(h);
+      const x = by.get(h);
+      if (!x) { cut = true; continue; }
+      out.push(x);
+      for (const p of x.parents) stack.push(p);
+    }
+    out.sort((a, b) => b.time - a.time);
+    return { list: out, cut };
+  }
+
+  function mountHistory(c) {
+    const box = $('d-history');
+    if (!box) return;
+    const btn = document.querySelector('#details-tabs [data-tab="history"]');
+    let shown = 200;
+    const render = () => {
+      const { list, cut } = historyOf(c, historyPrefs.mode);
+      btn.textContent = `Historie (${list.length.toLocaleString('de-DE')})`;
+      const items = historyPrefs.order === 'asc' ? list.slice().reverse() : list;
+      const lineMode = historyPrefs.mode === 'line';
+      let prevOwner;
+      const rows = items.slice(0, shown).map((x) => {
+        const own = state.owner.get(x.hash);
+        const name = own?.name || null;
+        const color = name ? branchColor(name) : '#8b93a7';
+        let head = '';
+        // In der Branch-Linie: Wechsel des Branches als Zwischenüberschrift
+        if (lineMode && name !== prevOwner) {
+          head = `<div class="h-group" style="--bc:${color}">${name ? `${branchChip(name, own.deleted ? '⌀ ' : '')}${own.deleted ? ' <span class="muted">gelöscht</span>' : ''}` : '<span class="muted">ohne Branch</span>'}</div>`;
+          prevOwner = name;
+        }
+        const merge = x.parents.length > 1;
+        return `${head}<div class="h-item${x.hash === c.hash ? ' current' : ''}${state.rowByHash.has(x.hash) ? '' : ' off'}" data-hash="${esc(x.hash)}" style="--bc:${color}" title="${esc(x.subject)}\n${esc(x.hash)}">
+          <span class="h-dot${merge ? ' merge' : ''}"></span>
+          <span class="h-main"><span class="h-subj">${esc(x.subject)}</span>
+            <span class="h-meta"><span class="mono">${short(x.hash)}</span> · ${esc(x.author)} · <span title="${esc(relTime(x.time))}">${esc(dtf.format(x.time))}</span>${!lineMode && name ? ` · <span class="h-owner">${esc(name)}</span>` : ''}</span></span>
+        </div>`;
+      }).join('');
+      const more = items.length > shown
+        ? `<button class="btn small h-more">Weitere ${Math.min(500, items.length - shown).toLocaleString('de-DE')} von ${(items.length - shown).toLocaleString('de-DE')} anzeigen</button>` : '';
+      const note = cut
+        ? `<p class="muted small">Ältere Commits sind nicht geladen – erhöhe oben das Limit (${els.limit.value}).</p>` : '';
+      box.innerHTML = `
+        <div class="h-bar">
+          <div class="segmented" title="Welche Commits">
+            <button data-mode="line" class="${lineMode ? 'active' : ''}" title="Nur über die ersten Eltern: der Weg dieses Branches zurück bis zum Ursprung">Branch-Linie</button>
+            <button data-mode="all" class="${lineMode ? '' : 'active'}" title="Alle Vorfahren, auch Commits, die hineingemergt wurden">Alle Vorfahren</button>
+          </div>
+          <button class="btn small h-order" title="Sortierung umkehren">${historyPrefs.order === 'asc' ? '↑ Älteste zuerst' : '↓ Neueste zuerst'}</button>
+        </div>
+        <div class="h-list">${rows}</div>${more}${note}`;
+      box.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+        historyPrefs.mode = b.dataset.mode;
+        localStorage.setItem('historyPrefs', JSON.stringify(historyPrefs));
+        shown = 200;
+        render();
+      }));
+      box.querySelector('.h-order').addEventListener('click', () => {
+        historyPrefs.order = historyPrefs.order === 'asc' ? 'desc' : 'asc';
+        localStorage.setItem('historyPrefs', JSON.stringify(historyPrefs));
+        render();
+      });
+      box.querySelector('.h-more')?.addEventListener('click', () => { shown += 500; render(); });
+      // Klick auf einen Eintrag springt zum Commit (data-hash), die Details bleiben auf „Historie“
+      bindDetailLinks(box.querySelector('.h-list'));
+    };
+    render();
+  }
+
   /** Karte „Commit liegt auf Branch …“ – farbig hinterlegt in der Farbe des Branches. */
   function ownerCardHtml(c) {
     const own = state.owner.get(c.hash);
@@ -1215,8 +1314,10 @@
         <div id="d-contains" class="d-chips"><span class="muted">Lade…</span></div>
         <div class="d-section-title">Abzweigungen</div>
         ${forkLines.length ? forkLines.join('') : '<p class="muted small">An diesem Commit zweigt kein Branch ab.</p>'}
-      </div>`;
+      </div>
+      <div class="d-tab" data-tab="history" id="d-history"></div>`;
     setDetailsTab(state.detailsTab);
+    mountHistory(c);
     const filesTabBtn = document.querySelector('#details-tabs [data-tab="files"]');
     filesTabBtn.textContent = 'Dateien & Branches';
 
