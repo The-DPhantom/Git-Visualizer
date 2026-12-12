@@ -102,11 +102,49 @@
       if (!g?.name || liveNames.has(g.name) || res.has(g.name)) continue;
       res.set(g.name, { name: g.name, hash: c.hash, pr: g.pr, merge: g.merge, remote: false, deleted: true, date: c.time, commits: 0 });
     }
+    // Gelöschte Ziel-Branches (nur aus „Merge … into X“ bekannt)
+    for (const c of data.commits) {
+      const o = owner.get(c.hash);
+      if (!o?.deleted || !o.name || liveNames.has(o.name) || res.has(o.name)) continue;
+      res.set(o.name, { name: o.name, hash: c.hash, pr: null, merge: null, remote: false, deleted: true, date: c.time, commits: 0 });
+    }
     for (const info of owner.values()) {
       const d = info.deleted && res.get(info.name);
       if (d) d.commits++;
     }
     return res;
+  }
+
+  /**
+   * Commits nicht eingeblendeter gelöschter Branches aus dem Graphen nehmen.
+   * Merges verlieren dadurch den Elternteil des gelöschten Branches (keine Seitenspur mehr);
+   * ein entfernter erster Elternteil wird durch den nächsten sichtbaren Vorfahren ersetzt.
+   * Die echten Eltern bleiben in realParents für das Detailpanel erhalten.
+   */
+  function dropHiddenDeleted(commits, owner) {
+    const drop = new Set();
+    for (const c of commits) {
+      const o = owner.get(c.hash);
+      if (o?.deleted && state.deleted.has(o.name) && !deletedShown(o.name)) drop.add(c.hash);
+    }
+    if (!drop.size) return commits;
+    const byHash = new Map(commits.map((c) => [c.hash, c]));
+    const visible = (p) => {
+      for (let n = 0; p && drop.has(p) && n < 100000; n++) p = byHash.get(p)?.parents[0];
+      return p;
+    };
+    const out = [];
+    for (const c of commits) {
+      if (drop.has(c.hash)) continue;
+      if (!c.parents.some((p) => drop.has(p))) { out.push(c); continue; }
+      const [first, ...rest] = c.parents;
+      const parents = [];
+      const f = drop.has(first) ? visible(first) : first;
+      if (f) parents.push(f);
+      for (const p of rest) if (!drop.has(p) && !parents.includes(p)) parents.push(p);
+      out.push({ ...c, parents, realParents: c.parents, hiddenSide: true });
+    }
+    return out;
   }
 
   /** Spurfarben aus den eigenen Branch-Farben ableiten (Besitzer der obersten Zeile je Spurfarbe). */
@@ -236,6 +274,7 @@
       state.ghosts = ghosts;
       state.allByHash = new Map(data.commits.map((c) => [c.hash, c]));
       state.deleted = collectDeleted(data, ghosts, owner, shownBranches);
+      data.commits = dropHiddenDeleted(data.commits, owner);
       state.customColors = window.AppSettings.branchColors[repo] || {};
       if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set([...forkPoints.keys(), ...ghosts.keys()]));
       if (els.content.checked) data.commits = sinkEmptyCommits(data.commits);
@@ -362,7 +401,7 @@
       div.style.setProperty('--bc', color);
       div.title = `Gelöschter Branch „${d.name}“\n${d.pr ? `Über PR #${d.pr}` : 'Per Merge'} eingeflossen (${short(d.merge)})\nLetzter Commit: ${dtf.format(d.date)}${shown ? '\n\nKlick: Branch fokussieren' : '\n\nAusgeblendet – „Einblenden“ zeigt ihn im Graph'}`;
       div.innerHTML = `<button class="dot ghost-dot" data-color-anchor title="Farbe von „${esc(d.name)}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(d.name)}">${breakable(d.name)}</div><div class="bmeta"><span class="badge gone">gelöscht</span></div>
-        <div class="bfork">${d.pr ? `PR #${esc(d.pr)}` : 'gemergt'} in <span class="link mono" data-jump="${esc(d.merge)}">${short(d.merge)}</span> · ${d.commits} Commit${d.commits === 1 ? '' : 's'} · ${esc(relTime(d.date))}</div>
+        <div class="bfork">${d.merge ? `${d.pr ? `PR #${esc(d.pr)}` : 'gemergt'} in <span class="link mono" data-jump="${esc(d.merge)}">${short(d.merge)}</span>` : 'Ziel früherer Merges'} · ${d.commits} Commit${d.commits === 1 ? '' : 's'} · ${esc(relTime(d.date))}</div>
         <div class="b-actions">
           <button class="btn small" data-toggle title="${shown ? 'Wieder ausblenden' : 'Im Graph anzeigen'}">${shown ? `${I('eyeOff')}Ausblenden` : `${I('eye')}Einblenden`}</button>
           <button class="btn small" data-color title="Farbe ändern">${I('palette')}Farbe</button>
@@ -373,7 +412,7 @@
       };
       div.querySelector('.dot').addEventListener('click', openColor);
       div.querySelector('[data-color]').addEventListener('click', openColor);
-      div.querySelector('[data-jump]').addEventListener('click', (e) => {
+      div.querySelector('[data-jump]')?.addEventListener('click', (e) => {
         e.stopPropagation();
         jumpToCommit(d.merge);
       });
@@ -400,8 +439,8 @@
       state.highlight = null;
       if (state.baseStatus) els.statusLeft.textContent = state.baseStatus;
     }
-    renderBranches();
-    renderVisible();
+    // Neu laden: Commits ausgeblendeter gelöschter Branches kommen aus dem Graphen bzw. wieder hinein
+    await loadGraph({ silent: true });
   }
 
   /** Eingeklappte Gruppe „Ausgeblendet“ mit Einblenden-Knopf je Branch. */
@@ -513,7 +552,9 @@
 
   function jumpToCommit(hash) {
     const row = state.rowByHash.get(hash);
-    if (row != null) selectRow(row, { center: true });
+    if (row != null) return selectRow(row, { center: true });
+    const o = state.owner.get(hash);
+    if (o?.deleted && state.allByHash.has(hash)) toast(`Dieser Commit gehört zum ausgeblendeten gelöschten Branch „${o.name}“ – blende ihn links unter „Gelöscht“ ein.`);
     else toast('Dieser Commit ist nicht geladen – erhöhe das Limit.');
   }
 
@@ -977,6 +1018,8 @@
   }
 
   async function showDetails(c) {
+    // Im Graph ausgeblendete Eltern (gelöschte Branches) hier trotzdem nennen
+    if (c.realParents) c = { ...c, parents: c.realParents };
     const token = ++detailsToken;
     els.details.classList.remove('hidden');
     const parents = c.parents
