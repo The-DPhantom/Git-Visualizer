@@ -320,6 +320,29 @@
     }
     div.style.setProperty('--bc', color);
     div.innerHTML = `<label class="dot" style="background:${color}" title="Farbe von „${esc(colorKey(b.name))}“ ändern"><input type="color" value="${esc(color)}" /></label><div class="bmain"><div class="btop"><span class="bname">${esc(b.name)}</span>${badges.join('')}<span class="badge">${esc(relTime(b.date))}</span></div>${forkLine}</div><button class="icon-btn b-menu" title="Aktionen: Branch erstellen, löschen, Pull Request, Farbe">⋯</button>`;
+    // Gewählter Branch: Aktionen direkt darunter
+    if (state.highlight?.name === b.name) {
+      const bar = document.createElement('div');
+      bar.className = 'b-actions';
+      bar.innerHTML = `
+        ${!b.remote && !isCurrent ? '<button class="btn small" data-act="checkout" title="Auf diesen Branch wechseln">⎇ Auschecken</button>' : ''}
+        <button class="btn small" data-act="new" title="Neuen Branch ab ${esc(b.name)} erstellen">＋ Branch</button>
+        <button class="btn small" data-act="pr" title="Pull Request für ${esc(b.name)} erstellen">⇄ PR</button>
+        <button class="btn small" data-act="color" title="Farbe ändern">🎨</button>
+        <button class="btn small danger" data-act="delete"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht gelöscht werden"' : ` title="${esc(b.name)} löschen"`}>🗑</button>`;
+      bar.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = e.target.closest('[data-act]')?.dataset.act;
+        const B = window.Branches;
+        if (!act || !B) return;
+        if (act === 'checkout') B.checkout(b);
+        if (act === 'new') B.create({ start: b.name, startLabel: b.name });
+        if (act === 'pr') B.pullRequest(b);
+        if (act === 'color') B.pickColor(b);
+        if (act === 'delete') B.remove(b);
+      });
+      div.querySelector('.bmain').appendChild(bar);
+    }
     div.querySelector('[data-jump]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       jumpToCommit(fork.at);
@@ -756,12 +779,10 @@
     </div>`;
   }
 
-  function ownerActions(c, b) {
+  // Branch-Aktionen (PR, Farbe, Löschen) sitzen in der Seitenleiste; hier nur „Branch ab diesem Commit“
+  function ownerActions() {
     return `<div class="d-actions">
-      <button class="btn small" data-act="new-branch" title="Neuen Branch ab diesem Commit erstellen">＋ Branch hier</button>
-      ${b ? `<button class="btn small" data-act="pr" title="Pull Request für ${esc(b.name)} erstellen">⇄ Pull Request</button>` : ''}
-      ${b ? `<button class="btn small" data-act="color" title="Farbe von ${esc(colorKey(b.name))} ändern">🎨 Farbe</button>` : ''}
-      ${b ? `<button class="btn small danger" data-act="delete" title="Branch ${esc(b.name)} löschen">🗑 Löschen</button>` : ''}
+      <button class="btn small" data-act="new-branch" title="Neuen Branch ab diesem Commit erstellen">＋ Branch von hier</button>
     </div>`;
   }
 
@@ -838,14 +859,9 @@
       navigator.clipboard.writeText(c.hash);
       toast('Commit-Hash kopiert');
     });
-    // Aktionen in der Branch-Karte
     const own = state.owner.get(c.hash);
-    const ownBranch = own && !own.deleted ? state.data.branches.find((x) => x.name === own.name) : null;
-    const act = (name, fn) => els.detailsBody.querySelector(`.d-owner [data-act="${name}"]`)?.addEventListener('click', fn);
-    act('new-branch', () => window.Branches?.create({ start: c.hash, startLabel: short(c.hash) }));
-    act('pr', () => window.Branches?.pullRequest(ownBranch));
-    act('delete', () => window.Branches?.remove(ownBranch));
-    act('color', () => window.Branches?.pickColor(ownBranch));
+    els.detailsBody.querySelector('.d-owner [data-act="new-branch"]')
+      ?.addEventListener('click', () => window.Branches?.create({ start: c.hash, startLabel: short(c.hash) }));
 
     try {
       const info = await window.api.commit(state.repo, c.hash);

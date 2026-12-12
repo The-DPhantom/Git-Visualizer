@@ -329,5 +329,5 @@
     pullRequest(b || null);
   });
 
-  window.Branches = { menu, create, remove, pullRequest, pickColor, openSettings };
+  window.Branches = { menu, create, remove, pullRequest, pickColor, openSettings, checkout };
 })();
