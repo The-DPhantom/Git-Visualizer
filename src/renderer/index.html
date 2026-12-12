@@ -32,8 +32,11 @@
 
     <section class="side-section grow">
       <header>
-        <h2>Branches</h2>
-        <span id="branch-count" class="muted"></span>
+        <h2>Branches <span id="branch-count" class="muted"></span></h2>
+        <div class="side-actions">
+          <button id="btn-new-branch" class="icon-btn" title="Neuen Branch erstellen">＋</button>
+          <button id="btn-new-pr" class="icon-btn" title="Pull Request erstellen">⇄</button>
+        </div>
       </header>
       <input id="branch-filter" class="input" type="search" placeholder="Branches filtern…" />
       <div id="branch-list" class="list scroll"></div>
@@ -73,6 +76,7 @@
         <button id="btn-fetch" class="btn" title="git fetch --all --prune">Fetch</button>
         <button id="btn-refresh" class="btn" title="Neu laden (F5)">⟳</button>
         <button id="btn-chat" class="btn chat-toggle" title="KI-Assistent: Befehle im Repository ausführen (Strg+K)">✦ KI</button>
+        <button id="btn-settings" class="btn" title="Einstellungen (Sprache, Branch-Farben)">⚙</button>
       </div>
     </div>
 
@@ -108,6 +112,10 @@
         <div class="details-head">
           <h3>Commit-Details</h3>
           <button id="btn-close-details" class="icon-btn" title="Schließen">✕</button>
+        </div>
+        <div id="details-tabs" class="tabs">
+          <button data-tab="overview" class="active">Übersicht &amp; Vergleich</button>
+          <button data-tab="files">Dateien &amp; Branches</button>
         </div>
         <div id="details-body"></div>
       </aside>
@@ -152,10 +160,13 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden"><div id="modal" class="modal" role="dialog" aria-modal="true"></div></div>
+  <div id="ctx-menu" class="ctx-menu hidden"></div>
 
   <script src="graph.js"></script>
   <script src="compare.js"></script>
   <script src="app.js"></script>
+  <script src="branches.js"></script>
   <script src="chat.js"></script>
 </body>
 </html>

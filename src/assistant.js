@@ -72,7 +72,14 @@ function gitVersion(cwd) {
   });
 }
 
-function systemPrompt(repo, gitVer) {
+function descriptionRule(lang) {
+  if (lang === 'en') {
+    return 'Der Nutzer will verstehen, was ausgeführt wird. Fülle deshalb bei JEDEM Bash-Aufruf das Feld "description" mit einer kurzen Erklärung nach ASD-STE100 (Simplified Technical English): 1–2 englische Sätze, Aktiv, Präsens, höchstens 20 Wörter pro Satz, nur einfache Wörter aus dem STE-Wörterbuch; Befehls- und Branchnamen sind technische Namen. Sage, was der Befehl tut und warum du ihn jetzt brauchst; verändert er etwas, nenne das Ergebnis (z. B. "This command deletes the local branch x. The commits stay in main."). Bevorzuge einfache Einzelbefehle statt langer verketteter Einzeiler. Vor dem Bearbeiten oder Schreiben einer Datei erkläre in einem Satz, was du daran änderst.';
+  }
+  return 'Der Nutzer will verstehen, was ausgeführt wird. Fülle deshalb bei JEDEM Bash-Aufruf das Feld "description" mit einer kurzen Erklärung AUF DEUTSCH in einfacher technischer Sprache (Regeln wie ASD-STE100, aber auf Deutsch): 1–2 deutsche Sätze, Aktiv, Präsens, höchstens 20 Wörter pro Satz, einfache Wörter, ein Gedanke pro Satz; Befehls- und Branchnamen bleiben unverändert. Sage, was der Befehl tut und warum du ihn jetzt brauchst; verändert er etwas, nenne das Ergebnis (z. B. "Der Befehl löscht den lokalen Branch x. Die Commits bleiben in main."). Schreibe die description NIEMALS auf Englisch. Bevorzuge einfache Einzelbefehle statt langer verketteter Einzeiler. Vor dem Bearbeiten oder Schreiben einer Datei erkläre in einem Satz, was du daran änderst.';
+}
+
+function systemPrompt(repo, gitVer, lang = 'de') {
   return [
     'Du bist der KI-Assistent der Desktop-App "Git Branch Viewer".',
     `Arbeitsverzeichnis ist das Git-Repository ${repo}. Der Nutzer gibt dir Befehle oder Aufgaben (meist auf Deutsch), die du in diesem Repository ausführst.`,
@@ -81,8 +88,10 @@ function systemPrompt(repo, gitVer) {
     'Enthält eine Ablehnung eine Rückfrage oder einen Änderungswunsch des Nutzers, wurde der Befehl NICHT ausgeführt: beantworte die Rückfrage kurz im Text bzw. setze den Änderungswunsch um und schlage den (angepassten) Befehl danach erneut als Werkzeugaufruf vor, damit der Nutzer ihn bestätigen kann. Bei einer reinen Frage schlage denselben Befehl nach der Antwort erneut vor, sofern der Nutzer nichts anderes will.',
     'Destruktive Befehle (reset --hard, push --force, clean, Branch löschen, Historie umschreiben) nur, wenn der Nutzer das ausdrücklich will; weise auf das Risiko hin.',
     'Für Rückfragen mit festen Antwortmöglichkeiten nutze das Werkzeug AskUserQuestion.',
-    'Der Nutzer will verstehen, was ausgeführt wird. Fülle deshalb bei JEDEM Bash-Aufruf das Feld "description" mit einer kurzen Erklärung nach ASD-STE100 (Simplified Technical English): 1–2 englische Sätze, Aktiv, Präsens, höchstens 20 Wörter pro Satz, nur einfache Wörter aus dem STE-Wörterbuch; Befehls- und Branchnamen sind technische Namen. Sage, was der Befehl tut und warum du ihn jetzt brauchst; verändert er etwas, nenne das Ergebnis (z. B. "This command deletes the local branch x. The commits stay in main."). Bevorzuge einfache Einzelbefehle statt langer verketteter Einzeiler. Vor dem Bearbeiten oder Schreiben einer Datei erkläre in einem Satz, was du daran änderst.',
-    'Antworte knapp, auf Deutsch, mit kurzem Ergebnis statt langer Erklärungen. Der Commit-Graph der App aktualisiert sich nach jeder Antwort automatisch.',
+    descriptionRule(lang),
+    lang === 'en'
+      ? 'Answer briefly in English, with a short result instead of long explanations. The commit graph of the app refreshes automatically after each answer.'
+      : 'Antworte IMMER auf Deutsch – auch wenn Befehlsausgaben, Dateien oder Fehlermeldungen englisch sind. Antworte knapp, mit kurzem Ergebnis statt langer Erklärungen. Der Commit-Graph der App aktualisiert sich nach jeder Antwort automatisch.',
     gitVer ? `Installierte Git-Version: ${gitVer}. Nutze nur Befehle, die diese Version kennt (vor 2.23 gibt es z. B. kein "git switch"/"git restore" – dann "git checkout").` : '',
   ].filter(Boolean).join('\n');
 }
@@ -102,13 +111,18 @@ class Session {
     this.stopping = false;
   }
 
+  lang() {
+    return this.opts.getLanguage?.() === 'en' ? 'en' : 'de';
+  }
+
   async start() {
     const gitVer = await gitVersion(this.repo);
+    this.startedLang = this.lang();
     const args = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
       '--permission-prompt-tool', 'stdio',
       '--tools', TOOLS.join(','),
-      '--append-system-prompt', systemPrompt(this.repo, gitVer),
+      '--append-system-prompt', systemPrompt(this.repo, gitVer, this.startedLang),
     ];
     if (this.sessionId) args.push('--resume', this.sessionId);
 
@@ -148,6 +162,12 @@ class Session {
 
   async prompt(text) {
     if (this.busy) throw new Error('Der Assistent arbeitet noch.');
+    // Sprache geändert: Sitzung mit neuer Anweisung fortsetzen (Verlauf bleibt über --resume)
+    if (this.proc && this.startedLang !== this.lang()) {
+      const old = this.proc;
+      this.proc = null;
+      old.kill();
+    }
     if (!this.proc) await this.start();
     this.busy = true;
     this.send('busy');
@@ -277,7 +297,35 @@ function friendlyError(text) {
 }
 
 // ---------- Einzelnen Befehl erklären (eigener, werkzeugloser Aufruf) ----------
-function explainPrompt(repo, tool, input = {}) {
+function explainPromptDe(repo, tool, input = {}) {
+  let what;
+  if (tool === 'Bash') what = `diesen Shell-Befehl:\n\n${input.command}`;
+  else if (tool === 'Edit') what = `diese Änderung an der Datei ${input.file_path}:\n\nALT:\n${String(input.old_string).slice(0, 3000)}\n\nNEU:\n${String(input.new_string).slice(0, 3000)}`;
+  else if (tool === 'Write') what = `das Schreiben der Datei ${input.file_path} mit diesem Inhalt (Auszug):\n\n${String(input.content).slice(0, 3000)}`;
+  else what = `den Werkzeugaufruf ${tool} mit ${JSON.stringify(input).slice(0, 2000)}`;
+  return [
+    `Erkläre ${what}`,
+    '',
+    `Er läuft im Git-Repository ${repo}. Der Leser kennt Git noch kaum.`,
+    '',
+    'Schreibe die Erklärung AUF DEUTSCH in einfacher technischer Sprache. Halte dich an diese Regeln (angelehnt an ASD-STE100):',
+    '- Nutze einfache, eindeutige Wörter. Befehls-, Options-, Branch- und Dateinamen bleiben unverändert.',
+    '- Beschreibende Sätze haben höchstens 25 Wörter, Anweisungen höchstens 20 Wörter.',
+    '- Ein Gedanke pro Satz. Nutze das Aktiv und einfache Zeitformen (Präsens, Perfekt, Futur).',
+    '- Keine Füllwörter, keine verschachtelten Nebensätze.',
+    '- Schreibe Warnungen als klare Anweisung und nenne dann den Grund.',
+    '',
+    'Nutze dieses Format (Markdown, kurz):',
+    '1. Ein Satz: was der Befehl tut.',
+    '2. "**Teile:**" eine Aufzählung. Eine kurze Zeile für jeden Teil des Befehls (Unterbefehle, Optionen, Schleifen, Variablen) in Reihenfolge.',
+    '3. "**Ergebnis:**" was sich im Repository oder auf GitHub ändert, oder dass der Befehl nur Daten liest.',
+    '4. "**Rückgängig:**" ob und wie man die Änderung rückgängig macht.',
+    'Schreibe keine Einleitung. Stelle keine Fragen. Antworte ausschließlich auf Deutsch.',
+  ].join('\n');
+}
+
+function explainPrompt(repo, tool, input = {}, lang = 'de') {
+  if (lang !== 'en') return explainPromptDe(repo, tool, input);
   let what;
   if (tool === 'Bash') what = `this shell command:\n\n${input.command}`;
   else if (tool === 'Edit') what = `this change to the file ${input.file_path}:\n\nOLD:\n${String(input.old_string).slice(0, 3000)}\n\nNEW:\n${String(input.new_string).slice(0, 3000)}`;
@@ -321,7 +369,7 @@ function explain(repo, tool, input, opts = {}) {
       if (res.is_error) return reject(new Error(friendlyError(res.result || 'Erklärung fehlgeschlagen.')));
       resolve(String(res.result || '').trim());
     });
-    proc.stdin.end(explainPrompt(repo, tool, input));
+    proc.stdin.end(explainPrompt(repo, tool, input, opts.getLanguage?.() === 'en' ? 'en' : 'de'));
   });
 }
 

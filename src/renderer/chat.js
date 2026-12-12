@@ -227,11 +227,11 @@
       if (x?.state === 'done') body = md(x.text);
       else {
         if (desc) body += `<div>${esc(desc)}</div>`;
-        if (x?.state === 'loading') body += '<div class="c-explain-more loading">Detailed explanation loads…</div>';
+        if (x?.state === 'loading') body += '<div class="c-explain-more loading">Ausführliche Erklärung wird geladen…</div>';
         else if (x?.state === 'error') body += `<div class="c-explain-more err">Erklärung fehlgeschlagen: ${esc(x.text)} <button class="link-btn" data-act="explain">Nochmal</button></div>`;
         else body += '<button class="link-btn c-explain-more" data-act="explain">Ausführlich erklären</button>';
       }
-      explainHtml = `<details class="c-explain" ${e.explainClosed ? '' : 'open'}><summary>Erklärung · ASD-STE100</summary><div class="c-explain-body">${body}</div></details>`;
+      explainHtml = `<details class="c-explain" ${e.explainClosed ? '' : 'open'}><summary>${window.AppSettings?.language === 'en' ? 'Erklärung · ASD-STE100 (Englisch)' : 'Erklärung · einfaches Deutsch'}</summary><div class="c-explain-body">${body}</div></details>`;
     }
     const note = !EXPLAINABLE.has(e.name) || e.name !== 'Bash' ? s.note : '';
 

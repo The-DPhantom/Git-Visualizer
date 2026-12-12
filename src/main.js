@@ -14,12 +14,19 @@ function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
+const DEFAULT_SETTINGS = { repos: [], lastRepo: null, language: 'de', branchColors: {} };
+
 function loadSettings() {
+  let s;
   try {
-    return JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
   } catch {
-    return { repos: [], lastRepo: null };
+    s = {};
   }
+  s = { ...DEFAULT_SETTINGS, ...s };
+  if (!['de', 'en'].includes(s.language)) s.language = 'de';
+  if (!s.branchColors || typeof s.branchColors !== 'object') s.branchColors = {};
+  return s;
 }
 
 function saveSettings(s) {
@@ -117,7 +124,7 @@ app.on('before-quit', () => assistant.disposeAll());
 // ---------- KI-Assistent ----------
 const assistant = createAssistant((event) => {
   if (win && !win.isDestroyed()) win.webContents.send('assistant:event', event);
-});
+}, { getLanguage: () => loadSettings().language });
 
 ipcMain.handle('assistant:prompt', (_e, repo, text) => assistant.prompt(repo, String(text)));
 ipcMain.handle('assistant:respond', (_e, repo, requestId, answer) => assistant.respond(repo, requestId, answer || {}));
@@ -161,6 +168,29 @@ ipcMain.handle('settings:setLastRepo', (_e, repo) => {
   const s = loadSettings();
   s.lastRepo = repo;
   saveSettings(s);
+});
+
+// Sprache der KI-Antworten
+ipcMain.handle('settings:setLanguage', (_e, lang) => {
+  const s = loadSettings();
+  s.language = lang === 'en' ? 'en' : 'de';
+  saveSettings(s);
+  return s.language;
+});
+
+// Eigene Branch-Farben je Repository (Schlüssel: Branchname ohne Remote-Präfix)
+ipcMain.handle('settings:setBranchColor', (_e, repo, name, color) => {
+  const s = loadSettings();
+  const map = { ...(s.branchColors[repo] || {}) };
+  if (name == null) {
+    delete s.branchColors[repo];
+  } else {
+    if (color && /^#[0-9a-f]{6}$/i.test(color)) map[String(name)] = color.toLowerCase();
+    else delete map[String(name)];
+    s.branchColors[repo] = map;
+  }
+  saveSettings(s);
+  return s.branchColors[repo] || {};
 });
 
 ipcMain.handle('repos:add', async () => {
@@ -266,15 +296,18 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
 
 ipcMain.handle('repo:commit', async (_e, repo, hash) => {
   if (!/^[0-9a-f]{7,64}$/i.test(hash)) throw new Error('Ungültiger Commit');
-  const [body, stat, contains] = await Promise.all([
+  const [body, stat, contains, remotes] = await Promise.all([
     git(repo, ['show', '-s', '--format=%B', hash]),
     git(repo, ['show', '--format=', '--stat=120', '--stat-graph-width=20', hash]).catch(() => ''),
     git(repo, ['branch', '-a', '--contains', hash, '--format=%(refname:short)']).catch(() => ''),
+    remotesOf(repo),
   ]);
   return {
     body: body.trim(),
     stat: stat.trim(),
-    containedIn: contains.split('\n').map((s) => s.trim()).filter(Boolean),
+    // "origin/HEAD" (bzw. nur "origin") ist ein Verweis, kein eigener Branch
+    containedIn: contains.split('\n').map((s) => s.trim())
+      .filter((s) => s && !s.startsWith('(') && !s.endsWith('/HEAD') && !remotes.includes(s)),
   };
 });
 
@@ -369,6 +402,152 @@ ipcMain.handle('repo:compare', async (_e, repo, a, b) => {
 ipcMain.handle('repo:fetch', async (_e, repo) => {
   await git(repo, ['fetch', '--all', '--prune'], { timeout: 180000 });
   return true;
+});
+
+// ---------- Branches anlegen / löschen, Pull Requests ----------
+async function remotesOf(repo) {
+  return (await git(repo, ['remote']).catch(() => '')).split('\n').map((r) => r.trim()).filter(Boolean);
+}
+
+/** Zerlegt "origin/feature/x" in { remote: 'origin', branch: 'feature/x' }. */
+async function splitRemoteBranch(repo, name) {
+  const remotes = await remotesOf(repo);
+  const remote = remotes.sort((a, b) => b.length - a.length).find((r) => name.startsWith(r + '/'));
+  return remote ? { remote, branch: name.slice(remote.length + 1) } : null;
+}
+
+async function checkBranchName(repo, name) {
+  name = String(name || '').trim();
+  if (!name || name.startsWith('-')) throw new Error('Ungültiger Branchname.');
+  await git(repo, ['check-ref-format', '--branch', name]).catch(() => {
+    throw new Error(`„${name}“ ist kein gültiger Branchname (keine Leerzeichen, kein „..“, „~“, „^“, „:“ usw.).`);
+  });
+  return name;
+}
+
+ipcMain.handle('branch:create', async (_e, repo, { name, start, checkout, push } = {}) => {
+  name = await checkBranchName(repo, name);
+  const startHash = await resolveRev(repo, start || 'HEAD');
+  const exists = await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`]).then(() => true, () => false);
+  if (exists) throw new Error(`Der Branch „${name}“ existiert bereits.`);
+  await git(repo, ['branch', name, startHash]);
+  const done = { name, checkedOut: false, pushed: false };
+  if (checkout) {
+    await git(repo, ['checkout', name]).catch((err) => {
+      throw new Error(`Branch „${name}“ wurde angelegt, aber nicht ausgecheckt: ${err.message}`);
+    });
+    done.checkedOut = true;
+  }
+  if (push) {
+    const remote = (await remotesOf(repo)).includes('origin') ? 'origin' : (await remotesOf(repo))[0];
+    if (!remote) throw new Error(`Branch „${name}“ wurde angelegt, aber es gibt kein Remote zum Pushen.`);
+    await git(repo, ['push', '-u', remote, name], { timeout: 180000 }).catch((err) => {
+      throw new Error(`Branch „${name}“ wurde angelegt, aber Push fehlgeschlagen: ${err.message}`);
+    });
+    done.pushed = true;
+  }
+  return done;
+});
+
+ipcMain.handle('branch:delete', async (_e, repo, { name, remote, force } = {}) => {
+  name = String(name || '');
+  if (!name || name.startsWith('-')) throw new Error('Ungültiger Branchname.');
+  if (remote) {
+    const parts = await splitRemoteBranch(repo, name);
+    if (!parts) throw new Error(`„${name}“ ist kein Remote-Branch.`);
+    await git(repo, ['push', parts.remote, '--delete', parts.branch], { timeout: 180000 });
+    return { deleted: name };
+  }
+  const head = (await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')).trim();
+  if (head === name) throw new Error(`„${name}“ ist gerade ausgecheckt und kann nicht gelöscht werden. Wechsle vorher auf einen anderen Branch.`);
+  try {
+    await git(repo, ['branch', force ? '-D' : '-d', name]);
+  } catch (err) {
+    if (/not fully merged/i.test(err.message)) {
+      const e2 = new Error(`NOT_MERGED: „${name}“ enthält Commits, die in keinem anderen Branch stecken.`);
+      throw e2;
+    }
+    throw err;
+  }
+  return { deleted: name };
+});
+
+ipcMain.handle('branch:checkout', async (_e, repo, name) => {
+  name = String(name || '');
+  if (!name || name.startsWith('-')) throw new Error('Ungültiger Branchname.');
+  await git(repo, ['checkout', name]);
+  return true;
+});
+
+function ghCommand() {
+  const std = 'C:\\Program Files\\GitHub CLI\\gh.exe';
+  return process.platform === 'win32' && fs.existsSync(std) ? std : 'gh';
+}
+
+function gh(cwd, args) {
+  return new Promise((resolve, reject) => {
+    execFile(ghCommand(), args, { cwd, windowsHide: true, timeout: 120000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        err.message = err.code === 'ENOENT' ? 'ENOENT' : (stderr || err.message || '').trim();
+        return reject(err);
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+/** Web-Adresse des GitHub-Repositorys (aus der Remote-URL), sonst null. */
+async function githubUrl(repo, remote = 'origin') {
+  const url = (await git(repo, ['remote', 'get-url', remote]).catch(() => '')).trim();
+  const m = /github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/i.exec(url);
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
+}
+
+ipcMain.handle('pr:info', async (_e, repo) => {
+  const remotes = await remotesOf(repo);
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0] || null;
+  const web = remote ? await githubUrl(repo, remote) : null;
+  const ghOk = await gh(repo, ['--version']).then(() => true, () => false);
+  return { remote, web, gh: ghOk };
+});
+
+ipcMain.handle('pr:create', async (_e, repo, { head, base, title, body, draft } = {}) => {
+  head = String(head || ''); base = String(base || '');
+  if (!head || !base || head.startsWith('-') || base.startsWith('-')) throw new Error('Quelle und Ziel des Pull Requests angeben.');
+  const remotes = await remotesOf(repo);
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0];
+  if (!remote) throw new Error('Das Repository hat kein Remote – ein Pull Request ist nicht möglich.');
+  const strip = async (n) => (await splitRemoteBranch(repo, n))?.branch || n;
+  const headName = await strip(head);
+  const baseName = await strip(base);
+  if (headName === baseName) throw new Error('Quelle und Ziel sind derselbe Branch.');
+
+  // Lokalen Branch vorher pushen, damit GitHub ihn kennt
+  const isLocal = await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${head}`]).then(() => true, () => false);
+  if (isLocal) await git(repo, ['push', '-u', remote, headName], { timeout: 180000 });
+
+  const web = await githubUrl(repo, remote);
+  const args = ['pr', 'create', '--head', headName, '--base', baseName, '--title', String(title || headName), '--body', String(body || '')];
+  if (draft) args.push('--draft');
+  try {
+    const out = await gh(repo, args);
+    const url = /https:\/\/\S+/.exec(out)?.[0] || null;
+    return { url, created: true };
+  } catch (err) {
+    // Ohne GitHub CLI: Vergleichsseite im Browser öffnen
+    if (err.message === 'ENOENT' && web) {
+      const url = `${web}/compare/${encodeURI(baseName)}...${encodeURI(headName)}?expand=1`;
+      shell.openExternal(url);
+      return { url, created: false };
+    }
+    const existing = /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(err.message)?.[0];
+    if (existing) return { url: existing, created: false, existed: true };
+    throw err;
+  }
+});
+
+ipcMain.handle('open-external', (_e, url) => {
+  if (/^https:\/\//.test(String(url))) shell.openExternal(String(url));
 });
 
 function parseRefs(d, remoteNames = []) {
