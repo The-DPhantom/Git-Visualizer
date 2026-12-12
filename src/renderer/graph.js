@@ -8,18 +8,41 @@
 (function (root) {
   'use strict';
 
+  // Gut unterscheidbare Farben (Farbton und Helligkeit gestreut)
   const PALETTE = [
     '#4f9dff', // blau
-    '#f2994a', // orange
+    '#ff9f43', // orange
     '#3ecf8e', // grün
-    '#e15aa5', // pink
-    '#b48cff', // lila
-    '#f2c94c', // gelb
-    '#2dd4d4', // türkis
-    '#ff6b6b', // rot
-    '#9bd34c', // limette
-    '#c9a27e', // sand
+    '#e056fd', // magenta
+    '#f9e04b', // gelb
+    '#ff5c5c', // rot
+    '#22d3ee', // türkis
+    '#8c7bff', // violett
+    '#a3e635', // limette
+    '#ff9ecd', // rosa
   ];
+
+  /** Farbton (0–360) und Helligkeit (0–1) einer Hex-Farbe. */
+  function hueLight(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    let h = 0;
+    if (d) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+    }
+    return { h: (h * 60 + 360) % 360, l: (max + min) / 2 };
+  }
+  const simHL = (a, b) => {
+    const dh = Math.min(Math.abs(a.h - b.h), 360 - Math.abs(a.h - b.h)) / 180;
+    return Math.max(0, 1 - dh * 1.6 - Math.abs(a.l - b.l) * 1.5);
+  };
+  /** Ähnlichkeit zweier Hex-Farben: 1 = gleich, 0 = deutlich verschieden. */
+  const similarity = (a, b) => simHL(hueLight(a), hueLight(b));
+  const HL = PALETTE.map(hueLight);
+  const SIMILAR = HL.map((a) => HL.map((b) => simHL(a, b)));
 
   function computeLayout(commits) {
     const index = new Map();
@@ -32,6 +55,30 @@
     let sources = []; // je Spur: Liste {x, color, froms} der Startpunkte in der vorigen Zeile
     let colorCounter = 0;
     let maxCol = 0;
+    // Farbindex -> Palettenplatz. Neue Spuren bekommen eine Farbe, die sich von den
+    // gerade sichtbaren Spuren (vor allem den Nachbarn) deutlich unterscheidet.
+    const slots = [];
+    const lastUsed = new Array(PALETTE.length).fill(-1);
+    const newColor = (col) => {
+      const active = [];
+      for (let j = 0; j < lanes.length; j++) {
+        if (lanes[j] != null && j !== col && laneColor[j] != null) active.push({ s: slots[laneColor[j]], near: Math.abs(j - col) <= 1 });
+      }
+      let best = 0;
+      let bestScore = Infinity;
+      for (let s = 0; s < PALETTE.length; s++) {
+        let score = (lastUsed[s] + 1) / (colorCounter + 1); // lange nicht benutzt = besser
+        for (const a of active) {
+          if (a.s === s) score += 100;
+          score += SIMILAR[s][a.s] * (a.near ? 20 : 4);
+        }
+        if (score < bestScore) { bestScore = score; best = s; }
+      }
+      const idx = colorCounter++;
+      slots[idx] = best;
+      lastUsed[best] = idx;
+      return idx;
+    };
 
     const rows = new Array(commits.length);
 
@@ -58,7 +105,7 @@
 
       if (isNewLane) {
         lanes[col] = c.hash;
-        laneColor[col] = colorCounter++;
+        laneColor[col] = newColor(col);
       }
       const color = laneColor[col];
 
@@ -96,7 +143,7 @@
         } else {
           const m = freeSlot();
           lanes[m] = p;
-          laneColor[m] = colorCounter++;
+          laneColor[m] = newColor(m);
           laneFroms[m] = own;
           sources[m] = [{ x: col, color: laneColor[m], froms: own }];
         }
@@ -121,7 +168,7 @@
       }
     }
 
-    return { rows, maxCol, palette: PALETTE };
+    return { rows, maxCol, palette: PALETTE, slots };
   }
 
   /** Alle Vorfahren eines Commits inkl. ihm selbst (innerhalb der geladenen Commits). */
@@ -353,7 +400,7 @@
     return { owner, ghosts };
   }
 
-  const api = { parseMergeSubject, computeLayout, sinkEmptyCommits, inferBranches, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
+  const api = { similarity, parseMergeSubject, computeLayout, sinkEmptyCommits, inferBranches, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GraphLayout = api;
 })(typeof window !== 'undefined' ? window : globalThis);

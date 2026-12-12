@@ -10,7 +10,7 @@
   const MAX_LANES = 40;
   const OVERSCAN = 15;
   const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
-  const { parseMergeSubject, computeLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
+  const { similarity, parseMergeSubject, computeLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -80,8 +80,46 @@
     toastTimer = setTimeout(() => els.toast.classList.add('hidden'), isError ? 6000 : 3000);
   }
 
-  // Farbe einer Spur: eigene Branch-Farbe (falls gesetzt), sonst Palette
-  const colorOf = (idx) => state.laneOverride.get(idx) || PALETTE[idx % PALETTE.length];
+  // Farbe einer Spur: eigene Branch-Farbe (falls gesetzt), sonst Palette.
+  // Im Branch-Fokus hat die Farbe des fokussierten Branches Vorrang: ähnliche Spuren werden umgefärbt.
+  const baseColorOf = (idx) =>
+    state.laneOverride.get(idx) || PALETTE[(state.layout?.slots?.[idx] ?? idx) % PALETTE.length];
+  function colorOf(idx) {
+    const hl = state.highlight;
+    if (!hl || !state.layout) return baseColorOf(idx);
+    if (!hl.remap) hl.remap = focusRemap(hl);
+    return hl.remap.get(idx) || baseColorOf(idx);
+  }
+
+  /** Farbindex -> Ersatzfarbe für alle Spuren, die der Farbe des fokussierten Branches ähneln. */
+  function focusRemap(hl) {
+    const remap = new Map();
+    const rows = state.layout.rows;
+    const commits = state.data.commits;
+    const key = colorKey(hl.name);
+    const own = new Set(); // Spuren des fokussierten Branches behalten ihre Farbe
+    if (hl.tipRow != null) own.add(rows[hl.tipRow].color);
+    commits.forEach((c, i) => {
+      const o = state.owner.get(c.hash);
+      if (o && colorKey(o.name) === key) own.add(rows[i].color);
+    });
+    if (!own.size) return remap;
+    const focus = customColor(hl.name) || baseColorOf(rows[hl.tipRow ?? [...own][0]]?.color ?? [...own][0]);
+    // Ersatzfarben: Palettenfarben, die sich deutlich von der Fokusfarbe unterscheiden
+    const spare = PALETTE.filter((p) => similarity(p, focus) < 0.15);
+    if (!spare.length) return remap;
+    let k = 0;
+    const check = (idx) => {
+      if (own.has(idx) || remap.has(idx)) return;
+      if (similarity(baseColorOf(idx), focus) >= 0.35) remap.set(idx, spare[k++ % spare.length]);
+    };
+    for (const r of rows) {
+      check(r.color);
+      for (const s of r.segments) check(s.color);
+      for (const s of r.stubs) check(s.color);
+    }
+    return remap;
+  }
 
   /** Schlüssel für eigene Farben: Branchname ohne Remote-Präfix (origin/x und x teilen sich die Farbe). */
   function colorKey(name) {
@@ -1530,6 +1568,7 @@
     state.customColors = window.AppSettings.branchColors[state.repo] || {};
     if (!state.data) return;
     computeLaneOverrides();
+    if (state.highlight) state.highlight.remap = null;
     renderBranches();
     renderVisible();
     const c = state.data.commits[state.selected];

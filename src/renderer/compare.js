@@ -240,7 +240,7 @@
           if (s.tail) continue;
           const x1 = x(s.x1), x2 = x(s.x2), y1 = y(i), y2 = y(i + 1);
           const dPath = x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`;
-          svg += `<path d="${dPath}" stroke="${PALETTE[s.color % PALETTE.length]}" stroke-width="2" fill="none" opacity=".8"/>`;
+          svg += `<path d="${dPath}" stroke="${PALETTE[(lay.slots[s.color] ?? s.color) % PALETTE.length]}" stroke-width="2" fill="none" opacity=".8"/>`;
         }
       });
       shown.forEach((c, i) => {
