@@ -584,9 +584,37 @@
         if (c.emptyOf && c.parents.length && c.parents.every(ok)) equiv.add(c.hash);
       }
     }
+    // Ziel-Branch des Merges: der Branch, in den dieser Branch (zuerst) gemergt wurde.
+    // Gelöschte Branches kennen ihren Merge-Commit; sonst den ersten Merge über der
+    // Spitze suchen, der den Branch als weiteren Elternteil hereinholt.
+    if (tipRow != null) {
+      let mergeHash = b.deleted ? b.merge : null;
+      for (let i = tipRow - 1; !mergeHash && i >= 0; i--) {
+        const c = commits[i];
+        if (c.parents.length < 2) continue;
+        const ours = (p) => p === b.hash || cont.has(p); // Spitze oder deren Fortsetzung
+        if (!ours(c.parents[0]) && c.parents.slice(1).some(ours)) mergeHash = c.hash;
+      }
+      const mc = mergeHash && state.allByHash.get(mergeHash);
+      if (mc) {
+        const info = parseMergeSubject(mc.subject);
+        const intoName = state.owner.get(mergeHash)?.name || info?.into;
+        const ib = intoName && state.data.branches.find((x) => x.name === intoName);
+        const key = ib ? plainName(ib) : intoName;
+        if (key && key !== plainName(b)) {
+          let entry = continuedBy.get(key);
+          if (!entry) {
+            entry = { name: intoName, hash: mergeHash, remote: !!ib?.remote, added: 0 };
+            continuedBy.set(key, entry);
+          }
+          entry.merged = { hash: mergeHash, pr: info?.pr || null };
+        }
+      }
+    }
     return {
       name: b.name, set, tipRow, beyond, cont, equiv,
-      continuedBy: [...continuedBy.values()].sort((p, q) => q.added - p.added),
+      // zuerst der Branch, in den gemergt wurde, dann nach Umfang der Fortsetzung
+      continuedBy: [...continuedBy.values()].sort((p, q) => (!!q.merged - !!p.merged) || (q.added - p.added)),
       continuedKeys: new Set(continuedBy.keys()),
       time: tipRow != null ? commits[tipRow].time : b.date,
     };
@@ -615,7 +643,7 @@
     const other = h.beyond - h.cont.size - h.equiv.size;
     const equivText = h.equiv.size ? ` · ${equivLabel(h)} (inhaltlich enthalten)` : '';
     const contText = h.continuedBy.length
-      ? ` · weitergeführt in ${h.continuedBy.map((c) => `${c.name} (+${c.added})`).join(', ')}`
+      ? ` · ${h.continuedBy.map((c) => (c.merged ? `gemergt in ${c.name}${c.merged.pr ? ` über PR #${c.merged.pr}` : ''}` : `weitergeführt in ${c.name} (+${c.added})`)).join(', ')}`
       : h.cont.size ? ` · ${h.cont.size} Commit${h.cont.size === 1 ? '' : 's'} bauen darauf auf` : '';
     els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} Commit${other === 1 ? '' : 's'} darüber nicht enthalten${equivText} · Esc zum Aufheben`;
   }
@@ -639,7 +667,12 @@
     let contLabel = '';
     if (h.continuedBy.length) {
       const [first, ...rest] = h.continuedBy;
-      contLabel = `<span class="fl-cont" data-jump="${esc(first.hash)}" title="Weitergeführt in: ${esc(h.continuedBy.map((c) => `${c.name} (+${c.added} Commits)`).join(', '))} – Klick springt zur Spitze">↗ weiter in <b>${esc(first.name)}</b> +${first.added}${rest.length ? ` · +${rest.length} weitere` : ''}</span>`;
+      const list = h.continuedBy.map((c) => (c.merged ? `gemergt in ${c.name}${c.merged.pr ? ` (PR #${c.merged.pr})` : ''}` : `${c.name} (+${c.added} Commits)`)).join(', ');
+      const head = first.merged
+        ? `⤵ gemergt in <b>${esc(first.name)}</b>${first.merged.pr ? ` · PR #${esc(first.merged.pr)}` : ''}`
+        : `↗ weiter in <b>${esc(first.name)}</b> +${first.added}`;
+      const jump = first.merged ? first.merged.hash : first.hash;
+      contLabel = `<span class="fl-cont${first.merged ? ' merged' : ''}" data-jump="${esc(jump)}" title="Weiter in: ${esc(list)} – Klick springt ${first.merged ? 'zum Merge-Commit' : 'zur Spitze'}">${head}${rest.length ? ` · +${rest.length} weitere` : ''}</span>`;
     } else if (h.cont.size) {
       contLabel = `<span class="fl-cont">↗ ${h.cont.size} Commit${h.cont.size === 1 ? '' : 's'} bauen darauf auf</span>`;
     }
