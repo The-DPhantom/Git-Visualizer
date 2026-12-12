@@ -449,3 +449,7 @@ pre.c-add { border-color: #1f5c43; background: #3ecf8e0d; color: #a8f0cf; }
 .cmp-diff .dl.del { background: #ff7b7b12; }
 .cmp-diff .dl.hunk { color: #4f9dff; background: #4f9dff0f; }
 .cmp-diff .dl.meta { color: var(--muted); }
+
+/* ---------- Gelöschte Branches (Name aus Merge-Nachricht) ---------- */
+.ref.ghost { background: transparent; border: 1px dotted; opacity: .85; font-style: italic; }
+.owner-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }

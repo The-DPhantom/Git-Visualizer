@@ -291,7 +291,64 @@
     return list;
   }
 
-  const api = { computeLayout, sinkEmptyCommits, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
+  /** Quell-/Ziel-Branch aus einer Merge-Nachricht lesen (GitHub-PR, git merge, freie Form). */
+  function parseMergeSubject(s) {
+    let m;
+    if ((m = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/.exec(s))) return { from: m[2], pr: m[1] };
+    if ((m = /^Merge (?:remote-tracking )?branch '([^']+)'(?: of \S+)?(?: into (\S+))?/.exec(s))) {
+      return { from: m[1].replace(/^origin\//, ''), into: m[2] || null };
+    }
+    if ((m = /^Merge (\S+) (?:in|into) (\S+)/.exec(s))) return { from: m[1], into: m[2] };
+    return null;
+  }
+
+  /**
+   * Ordnet Commits einem Branch zu – auch Branches, die es nicht mehr gibt.
+   *
+   * 1. Vorhandene Branches beanspruchen ihre First-Parent-Kette: Hauptbranch zuerst,
+   *    dann von der ältesten zur jüngsten Spitze (wer auf einem anderen aufbaut, hört
+   *    dort auf, wo der ältere beginnt).
+   * 2. Gelöschte Branches: Bei Merges, deren zweiter Elternteil noch niemandem gehört,
+   *    wird der Name aus der Merge-Nachricht genommen ("Merge pull request #2 from
+   *    owner/gdd/vision") und die Kette ab dort zugeordnet.
+   *
+   * Rückgabe: owner  Map Hash -> { name, deleted, pr, merge }
+   *           ghosts Map Hash -> { name, pr, merge }  (letzter Commit eines gelöschten Branches)
+   */
+  function inferBranches(commits, branches, head) {
+    const byHash = new Map(commits.map((c) => [c.hash, c]));
+    const row = new Map(commits.map((c, i) => [c.hash, i]));
+    const owner = new Map();
+    const claim = (tip, info) => {
+      let cur = byHash.get(tip);
+      while (cur && !owner.has(cur.hash)) {
+        owner.set(cur.hash, info);
+        cur = byHash.get(cur.parents[0]);
+      }
+    };
+
+    const cands = branches.filter((b) => row.has(b.hash));
+    const hasRootName = cands.some((b) => ROOT_NAMES.has(plainName(b)));
+    const isRoot = (b) => (hasRootName ? ROOT_NAMES.has(plainName(b)) : !b.remote && b.name === head);
+    cands.sort((a, b) => (isRoot(b) - isRoot(a)) || (row.get(b.hash) - row.get(a.hash)) || (a.remote - b.remote));
+    for (const b of cands) claim(b.hash, { name: b.name, deleted: false });
+
+    const ghosts = new Map();
+    for (const c of commits) {
+      if (c.parents.length < 2) continue;
+      const info = parseMergeSubject(c.subject);
+      if (!info) continue;
+      if (info.into && !owner.has(c.hash)) claim(c.hash, { name: info.into, deleted: true });
+      const p2 = c.parents[1];
+      if (!byHash.has(p2) || owner.has(p2)) continue;
+      const meta = { name: info.from, deleted: true, pr: info.pr || null, merge: c.hash };
+      claim(p2, meta);
+      ghosts.set(p2, meta);
+    }
+    return { owner, ghosts };
+  }
+
+  const api = { computeLayout, sinkEmptyCommits, inferBranches, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GraphLayout = api;
 })(typeof window !== 'undefined' ? window : globalThis);

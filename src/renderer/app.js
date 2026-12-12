@@ -9,7 +9,7 @@
   const MAX_LANES = 40;
   const OVERSCAN = 15;
   const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
-  const { computeLayout, sinkEmptyCommits, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
+  const { computeLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -40,6 +40,8 @@
     view: 'list', // 'list' | 'graph'
     forks: new Map(), // Branchname -> { from, at, ahead } | { root } | { unknown }
     forkPoints: new Map(), // Commit-Hash -> [Branchnamen]
+    owner: new Map(), // Commit-Hash -> { name, deleted, pr, merge } (Branch, zu dem der Commit gehört)
+    ghosts: new Map(), // Commit-Hash -> { name, pr, merge } (letzter Commit eines gelöschten Branches)
     totalCommits: 0,
   };
 
@@ -171,7 +173,11 @@
         const same = c.parents.find((p) => treeOf.get(p) === c.tree);
         if (same) c.emptyOf = same;
       }
-      if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set(forkPoints.keys()));
+      // Zugehörigkeit zu Branches, auch gelöschten (Name aus der Merge-Nachricht)
+      const { owner, ghosts } = inferBranches(data.commits, shownBranches, data.head);
+      state.owner = owner;
+      state.ghosts = ghosts;
+      if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set([...forkPoints.keys(), ...ghosts.keys()]));
       if (els.content.checked) data.commits = sinkEmptyCommits(data.commits);
 
       state.data = data;
@@ -575,17 +581,23 @@
         return `<span class="ref fork" style="color:${bc};border-color:${bc}" title="Hier ist „${esc(n)}“ von „${esc(f?.from)}“ abgezweigt (${f?.ahead} Commit(s) seitdem)">⑂ ${esc(n)}</span>`;
       })
       .join('');
+    const g = state.ghosts.get(c.hash);
+    const ghost = g
+      ? `<span class="ref ghost" style="color:${color};border-color:${color}" title="Branch „${esc(g.name)}“ gibt es nicht mehr – ${g.pr ? `über PR #${esc(g.pr)}` : 'per Merge'} (${short(g.merge)}) eingeflossen. Der Name stammt aus der Merge-Nachricht.">⌀ ${esc(g.name)}</span>`
+      : '';
     const hidden = c.hidden ? `<span class="hidden-count" title="${c.hidden} Commit(s) dazwischen ausgeblendet">⋯ ${c.hidden}</span>` : '';
     const empty = c.emptyOf
       ? hl?.equiv.has(c.hash)
         ? `<span class="empty-badge strong" title="Bringt nichts Neues – der Dateistand steckt schon in ${esc(hl.name)}">≡ inhaltlich in ${esc(hl.name)}</span>`
         : `<span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)} – ${c.parents.length > 1 ? 'dieser Merge' : 'dieser Commit'} ändert keine Dateien">≡ leer</span>`
       : '';
-    if (state.view === 'graph') div.title = `${c.subject}\n${short(c.hash)} · ${c.author} · ${dtf.format(c.time)}`;
+    const own = state.owner.get(c.hash);
+    if (state.view === 'graph') div.title = `${c.subject}\n${short(c.hash)} · ${c.author} · ${dtf.format(c.time)}${own ? `\nBranch: ${own.name}${own.deleted ? ' (gelöscht)' : ''}` : ''}`;
+    const laneTitle = own ? ` title="Spur: ${esc(own.name)}${own.deleted ? ' (Branch gelöscht)' : ''}"` : '';
 
     div.innerHTML = `
-      <div class="c-graph" style="width:${gw}px"></div>
-      <div class="c-msg">${refs}${forkBadges}<span class="subject" title="${esc(c.subject)}">${esc(c.subject)}</span>${empty}${hidden}</div>
+      <div class="c-graph" style="width:${gw}px"${laneTitle}></div>
+      <div class="c-msg">${refs}${ghost}${forkBadges}<span class="subject" title="${esc(c.subject)}">${esc(c.subject)}</span>${empty}${hidden}</div>
       <div class="c-author" title="${esc(c.author)} <${esc(c.email)}>">${esc(c.author)}</div>
       <div class="c-date" title="${esc(dtf.format(c.time))}">${esc(relTime(c.time))}</div>
       <div class="c-hash">${short(c.hash)}</div>`;
@@ -629,6 +641,14 @@
         forkLines.push(`<div class="d-fork"><span class="d-fork-icon">★</span><span><b>${esc(r.name)}</b> ist ein Hauptbranch</span></div>`);
       }
     }
+    const own = state.owner.get(c.hash);
+    let ownerHtml = '';
+    if (own) {
+      const dot = `<span class="owner-dot" style="background:${colorOf(state.layout.rows[state.rowByHash.get(c.hash)]?.color ?? 0)}"></span>`;
+      ownerHtml = own.deleted
+        ? `<dt>Branch</dt><dd>${dot}<b>${esc(own.name)}</b> <span class="badge gone" title="Der Name stammt aus der Merge-Nachricht">gelöscht</span>${own.merge ? ` <span class="muted">· ${own.pr ? `über PR #${esc(own.pr)}` : 'gemergt'} in</span> <a class="link mono" data-hash="${esc(own.merge)}">${short(own.merge)}</a>` : ''}</dd>`
+        : `<dt>Branch</dt><dd>${dot}<b>${esc(own.name)}</b></dd>`;
+    }
     const forkHtml = forkLines.length ? `<div class="d-section-title">Abzweigungen</div>${forkLines.join('')}` : '';
 
     els.detailsBody.innerHTML = `
@@ -639,6 +659,7 @@
         <dt>Autor</dt><dd>${esc(c.author)} <span class="muted">&lt;${esc(c.email)}&gt;</span></dd>
         <dt>Datum</dt><dd>${esc(dtf.format(c.time))} <span class="muted">(${esc(relTime(c.time))})</span></dd>
         <dt>Eltern</dt><dd>${parents}${c.parents.length > 1 ? ' <span class="badge">Merge</span>' : ''}${c.emptyOf ? ` <span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)}">≡ ${c.parents.length > 1 ? 'leerer Merge' : 'leer'}</span>` : ''}</dd>
+        ${ownerHtml}
       </dl>
       ${c.emptyOf ? `<div class="d-note">≡ ${c.parents.length > 1 ? 'Dieser Merge' : 'Dieser Commit'} ändert keine Dateien: der Stand ist identisch mit <a class="link mono" data-hash="${esc(c.emptyOf)}">${short(c.emptyOf)}</a>. Branches, die ${short(c.emptyOf)} enthalten, sind inhaltlich auf demselben Stand.</div>` : ''}
       ${refs ? `<div class="d-section-title">Zeigt hierauf</div><div class="d-chips">${refs}</div>` : ''}
