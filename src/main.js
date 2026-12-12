@@ -14,26 +14,40 @@ function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
-const DEFAULT_SETTINGS = { repos: [], lastRepo: null, language: 'de', branchColors: {}, hiddenBranches: {}, shownDeleted: {} };
+// Jedes Mal neue Objekte, damit Standardwerte nie zwischen Aufrufen geteilt werden
+const defaultSettings = () => ({ repos: [], lastRepo: null, language: 'de', branchColors: {}, hiddenBranches: {}, shownDeleted: {}, prWatch: {} });
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    return err.code === 'ENOENT' ? null : undefined; // null = fehlt, undefined = unlesbar
+  }
+}
 
 function loadSettings() {
-  let s;
-  try {
-    s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-  } catch {
-    s = {};
-  }
-  s = { ...DEFAULT_SETTINGS, ...s };
+  let s = readJson(settingsFile());
+  // Unlesbare/fehlende Datei: auf die letzte gute Sicherung zurückgreifen statt alles zu verlieren
+  if (!s || typeof s !== 'object') s = readJson(settingsFile() + '.bak') || {};
+  s = { ...defaultSettings(), ...s };
+  if (!Array.isArray(s.repos)) s.repos = [];
   if (!['de', 'en'].includes(s.language)) s.language = 'de';
   if (!s.branchColors || typeof s.branchColors !== 'object') s.branchColors = {};
   if (!s.hiddenBranches || typeof s.hiddenBranches !== 'object') s.hiddenBranches = {};
   if (!s.shownDeleted || typeof s.shownDeleted !== 'object') s.shownDeleted = {};
+  if (!s.prWatch || typeof s.prWatch !== 'object') s.prWatch = {};
   return s;
 }
 
 function saveSettings(s) {
-  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2), 'utf8');
+  const file = settingsFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // Atomar schreiben (erst Temp-Datei, dann umbenennen) und die bisherige Fassung sichern,
+  // damit ein Abbruch mitten im Schreiben die Repo-Liste nicht leert.
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2), 'utf8');
+  if (readJson(file)) fs.copyFileSync(file, file + '.bak');
+  fs.renameSync(tmp, file);
 }
 
 // ---------- Git-Helfer ----------
@@ -560,7 +574,77 @@ ipcMain.handle('pr:info', async (_e, repo) => {
   return { remote, web, gh: ghOk };
 });
 
-ipcMain.handle('pr:create', async (_e, repo, { head, base, title, body, draft } = {}) => {
+/** PR merken: nach dem Mergen den Branch (Remote, und lokal falls vorhanden) löschen. */
+function watchPr(repo, url, remote, branch, localBranch) {
+  if (!url) return;
+  const s = loadSettings();
+  const list = (s.prWatch[repo] || []).filter((w) => w.url !== url);
+  list.push({ url, remote, branch, local: localBranch || null, since: Date.now() });
+  s.prWatch[repo] = list;
+  saveSettings(s);
+}
+
+/**
+ * Gemerkte PRs prüfen: gemergt -> Branch löschen; geschlossen ohne Merge -> vergessen.
+ * Liefert, was passiert ist, damit die Oberfläche es melden kann.
+ */
+async function checkPrWatch(repo) {
+  const list = loadSettings().prWatch[repo] || [];
+  if (!list.length) return [];
+  const done = [];
+  const keep = [];
+  for (const w of list) {
+    let info;
+    try {
+      info = JSON.parse(await gh(repo, ['pr', 'view', w.url, '--json', 'state,number,headRefOid']));
+    } catch {
+      keep.push(w); // offline o. Ä.: später erneut prüfen
+      continue;
+    }
+    if (info.state === 'OPEN') { keep.push(w); continue; }
+    if (info.state !== 'MERGED') { done.push({ pr: info.number, branch: w.branch, closed: true }); continue; }
+    const res = { pr: info.number, branch: w.branch, remoteDeleted: false, localDeleted: false, errors: [] };
+    try {
+      await git(repo, ['push', w.remote, '--delete', w.branch], { timeout: 180000 });
+      res.remoteDeleted = true;
+    } catch (err) {
+      if (/remote ref does not exist|unable to delete/i.test(err.message)) res.remoteDeleted = true; // schon weg
+      else res.errors.push(err.message);
+    }
+    if (w.local) {
+      const head = (await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')).trim();
+      const exists = await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${w.local}`]).then(() => true, () => false);
+      const localHash = exists ? (await git(repo, ['rev-parse', `refs/heads/${w.local}`]).catch(() => '')).trim() : '';
+      if (exists && head !== w.local && localHash === info.headRefOid) {
+        // Steht genau auf dem gemergten PR-Stand: -D ist sicher (auch bei Squash-/Rebase-Merges)
+        await git(repo, ['branch', '-D', w.local]).then(() => { res.localDeleted = true; }, (err) => res.errors.push(err.message));
+      } else if (exists && head !== w.local) {
+        res.errors.push(`Lokaler Branch „${w.local}“ hat Commits, die nicht im PR sind, und bleibt bestehen.`);
+      } else if (exists) {
+        res.errors.push(`Lokaler Branch „${w.local}“ ist ausgecheckt und bleibt bestehen.`);
+      }
+    }
+    if (res.remoteDeleted || res.errors.length === 0) done.push(res);
+    else keep.push(w);
+  }
+  const s = loadSettings();
+  if (keep.length) s.prWatch[repo] = keep;
+  else delete s.prWatch[repo];
+  saveSettings(s);
+  return done;
+}
+
+ipcMain.handle('pr:checkWatch', (_e, repo) => checkPrWatch(repo));
+ipcMain.handle('pr:watchList', (_e, repo) => loadSettings().prWatch[repo] || []);
+ipcMain.handle('pr:unwatch', (_e, repo, url) => {
+  const s = loadSettings();
+  s.prWatch[repo] = (s.prWatch[repo] || []).filter((w) => w.url !== url);
+  if (!s.prWatch[repo].length) delete s.prWatch[repo];
+  saveSettings(s);
+  return s.prWatch[repo] || [];
+});
+
+ipcMain.handle('pr:create', async (_e, repo, { head, base, title, body, draft, deleteAfterMerge } = {}) => {
   head = String(head || ''); base = String(base || '');
   if (!head || !base || head.startsWith('-') || base.startsWith('-')) throw new Error('Quelle und Ziel des Pull Requests angeben.');
   const remotes = await remotesOf(repo);
@@ -581,7 +665,8 @@ ipcMain.handle('pr:create', async (_e, repo, { head, base, title, body, draft } 
   try {
     const out = await gh(repo, args);
     const url = /https:\/\/\S+/.exec(out)?.[0] || null;
-    return { url, created: true };
+    if (deleteAfterMerge) watchPr(repo, url, remote, headName, isLocal ? head : null);
+    return { url, created: true, watching: !!(deleteAfterMerge && url) };
   } catch (err) {
     // Ohne GitHub CLI: Vergleichsseite im Browser öffnen
     if (err.message === 'ENOENT' && web) {
@@ -590,7 +675,10 @@ ipcMain.handle('pr:create', async (_e, repo, { head, base, title, body, draft } 
       return { url, created: false };
     }
     const existing = /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(err.message)?.[0];
-    if (existing) return { url: existing, created: false, existed: true };
+    if (existing) {
+      if (deleteAfterMerge) watchPr(repo, existing, remote, headName, isLocal ? head : null);
+      return { url: existing, created: false, existed: true, watching: !!deleteAfterMerge };
+    }
     throw err;
   }
 });

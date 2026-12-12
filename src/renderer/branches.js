@@ -219,6 +219,7 @@
       <label class="m-field"><span>Titel</span><input id="m-title" class="input" value="${esc(lastSubject || headName)}" /></label>
       <label class="m-field"><span>Beschreibung</span><textarea id="m-body" class="input" rows="5" placeholder="Was ändert dieser Pull Request?"></textarea></label>
       <label class="m-check"><input type="checkbox" id="m-draft" /> Als Entwurf (Draft) erstellen</label>
+      <label class="m-check" title="Die App prüft den Pull Request bei GitHub. Sobald er gemergt ist, löscht sie den Quell-Branch auf GitHub und – wenn er genau auf dem PR-Stand steht – auch lokal."><input type="checkbox" id="m-delete-after" ${localStorage.getItem('prDeleteAfter') === '0' ? '' : 'checked'} /> Quell-Branch nach dem Mergen löschen (GitHub und lokal)</label>
       <p class="muted small" id="m-pr-info">Prüfe GitHub-Verbindung…</p>
       <div class="m-error"></div>
       <div class="m-actions"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="m-ok">Pull Request erstellen</button></div>`, { wide: true });
@@ -239,10 +240,13 @@
       try {
         const res = await run(e.currentTarget, 'Erstelle…', () => window.api.createPr(repo(), {
           head: h, base: bs, title: $('m-title').value.trim(), body: $('m-body').value, draft: $('m-draft').checked,
+          deleteAfterMerge: $('m-delete-after').checked,
         }));
+        localStorage.setItem('prDeleteAfter', $('m-delete-after').checked ? '1' : '0');
         openModal(`
           <h3>${res.created ? 'Pull Request erstellt' : res.existed ? 'Pull Request existiert schon' : 'Pull Request im Browser abschließen'}</h3>
           <p>${res.url ? `<a class="link" id="m-url">${esc(res.url)}</a>` : 'Fertig.'}</p>
+          ${res.watching ? `<p class="muted small">Sobald der PR gemergt ist, löscht die App den Branch „${esc(App().plainName(branches().find((x) => x.name === h) || { name: h }))}“ (geprüft beim Öffnen des Repos, bei Fetch und alle 5 Minuten).</p>` : ''}
           <div class="m-actions">${res.url ? '<button class="btn" id="m-open">Auf GitHub öffnen</button>' : ''}<button class="btn primary" data-close>OK</button></div>`);
         const open = () => window.api.openExternal(res.url);
         $('m-open')?.addEventListener('click', open);
@@ -329,6 +333,28 @@
     });
   }
 
+  /** Liste der PRs, deren Branch nach dem Mergen gelöscht wird (in den Einstellungen). */
+  async function renderPrWatch(r) {
+    const box = $('s-prwatch');
+    if (!box) return;
+    const list = await window.api.prWatchList(r).catch(() => []);
+    if (!$('s-prwatch')) return;
+    box.innerHTML = list.length
+      ? `<div class="s-colors">${list.map((w) => `<div class="s-color-row">
+          <span class="s-name" title="${esc(w.url)}">${window.Icons.icon('pr')}${esc(w.branch)} <span class="muted small">· PR #${esc(w.url.split('/').pop())}${w.local ? ' · auch lokal' : ''}</span></span>
+          <button class="link-btn" data-unwatch="${esc(w.url)}">Nicht löschen</button></div>`).join('')}</div>
+         <button class="btn small" id="s-prwatch-check">${window.Icons.icon('refresh')}Jetzt prüfen</button>`
+      : '<p class="muted small">Keine. Beim Erstellen eines Pull Requests lässt sich „Quell-Branch nach dem Mergen löschen“ wählen.</p>';
+    box.querySelectorAll('[data-unwatch]').forEach((b) => b.addEventListener('click', async () => {
+      await window.api.unwatchPr(r, b.dataset.unwatch);
+      renderPrWatch(r);
+    }));
+    $('s-prwatch-check')?.addEventListener('click', async () => {
+      await App().checkPrWatch(true);
+      renderPrWatch(r);
+    });
+  }
+
   // ---------- Einstellungen ----------
   function openSettings() {
     const r = repo();
@@ -369,6 +395,10 @@
         ${Object.keys(custom).length ? '<button class="btn small" id="s-reset-all">Alle Farben zurücksetzen</button>' : ''}` : '<p class="muted">Wähle ein Repository, um Branch-Farben festzulegen.</p>'}
       </div>
       ${r ? `<div class="s-section">
+        <div class="d-section-title">Nach dem Mergen löschen</div>
+        <div id="s-prwatch"><p class="muted small">Lade…</p></div>
+      </div>` : ''}
+      ${r ? `<div class="s-section">
         <div class="d-section-title">Ausgeblendete Branches</div>
         ${(data?.hiddenKeys || []).length
           ? `<div class="s-colors">${data.hiddenKeys.map((k) => `<div class="s-color-row"><span class="s-name">${window.Icons.icon('eyeOff')}${esc(k)}</span><button class="link-btn" data-unhide="${esc(k)}">Einblenden</button></div>`).join('')}</div>
@@ -377,6 +407,7 @@
       </div>` : ''}
       <div class="m-actions"><button class="btn primary" data-close>Fertig</button></div>`, { wide: true });
 
+    if (r) renderPrWatch(r);
     $('s-lang').addEventListener('change', async (e) => {
       window.AppSettings.language = await window.api.setLanguage(e.target.value);
       App().toast(window.AppSettings.language === 'en' ? 'KI antwortet jetzt auf Englisch (STE100)' : 'KI antwortet jetzt auf Deutsch');

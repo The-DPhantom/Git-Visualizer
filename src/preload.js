@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('api', {
   checkoutBranch: (repo, name) => ipcRenderer.invoke('branch:checkout', repo, name),
   prInfo: (repo) => ipcRenderer.invoke('pr:info', repo),
   createPr: (repo, opts) => ipcRenderer.invoke('pr:create', repo, opts),
+  checkPrWatch: (repo) => ipcRenderer.invoke('pr:checkWatch', repo),
+  prWatchList: (repo) => ipcRenderer.invoke('pr:watchList', repo),
+  unwatchPr: (repo, url) => ipcRenderer.invoke('pr:unwatch', repo, url),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   onFocus: (cb) => ipcRenderer.on('window-focus', () => cb()),
   assistant: {

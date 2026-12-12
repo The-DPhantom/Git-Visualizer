@@ -672,3 +672,14 @@ button.dot { border: 0; padding: 0; margin-top: 4px; }
 .cp-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
 .cp-actions { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .cp-right { display: flex; gap: 6px; }
+
+/* Anfangs-Linie im Branch-Fokus (Abzweigpunkt und Herkunft) */
+.focus-start .focus-line { border-top-style: dotted; opacity: .8; }
+.focus-start .focus-label { border-style: dashed; background: var(--bg-2); }
+.fl-start { color: #e6e9f0; gap: 4px; }
+.fl-start .ic { width: 12px; height: 12px; color: var(--fc); }
+.fl-start > b { margin: 0 2px; }
+.fs-b { color: var(--bc); cursor: pointer; font-weight: 700; }
+.fs-b:hover { text-decoration: underline; }
+.fs-arrow { color: var(--muted); margin: 0 2px; }
+.toast { white-space: pre-line; }

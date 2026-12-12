@@ -232,6 +232,7 @@
     window.api.setLastRepo(repo);
     if (changed) window.dispatchEvent(new Event('repo-changed'));
     await loadGraph();
+    checkPrWatch(true);
   }
 
   // ---------- Laden ----------
@@ -491,7 +492,9 @@
     const fork = state.forks.get(b.name);
     let forkLine = '';
     if (fork?.from) {
-      forkLine = `<div class="bfork" data-jump="${esc(fork.at)}" title="Zum Abzweigpunkt springen">⑂ von <b>${esc(fork.from)}</b> bei ${short(fork.at)} · ${fork.ahead} Commit${fork.ahead === 1 ? '' : 's'} seitdem</div>`;
+      const chain = originChain(b.name);
+      const root = chain.length > 1 ? chain[chain.length - 1].from : null;
+      forkLine = `<div class="bfork" data-jump="${esc(fork.at)}" title="Zum Abzweigpunkt springen${chain.length > 1 ? ` · Herkunft: ${esc(originText(chain))}` : ''}">⑂ von <b>${esc(fork.from)}</b> bei ${short(fork.at)} · ${fork.ahead} Commit${fork.ahead === 1 ? '' : 's'} seitdem${root ? ` · Ursprung <b>${esc(root)}</b>` : ''}</div>`;
     } else if (fork?.root) {
       forkLine = '<div class="bfork muted">Hauptbranch</div>';
     } else if (fork?.unknown) {
@@ -654,12 +657,33 @@
     }
     return {
       name: b.name, set, tipRow, beyond, cont, equiv,
+      origin: originChain(b.name),
       // zuerst der Branch, in den gemergt wurde, dann nach Umfang der Fortsetzung
       continuedBy: [...continuedBy.values()].sort((p, q) => (!!q.merged - !!p.merged) || (q.added - p.added)),
       continuedKeys: new Set(continuedBy.keys()),
       time: tipRow != null ? commits[tipRow].time : b.date,
     };
   }
+
+  /**
+   * Herkunft eines Branches bis zum Hauptbranch: [{ from, at }, …]
+   * z.B. gdd/systeme ← origin/claude/… (bei ecbaad82) ← main (bei 7ea8b6ee).
+   */
+  function originChain(name) {
+    const chain = [];
+    const seen = new Set([name]);
+    let n = name;
+    for (let i = 0; i < 10; i++) {
+      const f = state.forks.get(n);
+      if (!f?.from || seen.has(f.from)) break;
+      chain.push({ from: f.from, at: f.at, ahead: f.ahead });
+      seen.add(f.from);
+      n = f.from;
+    }
+    return chain;
+  }
+
+  const originText = (chain) => chain.map((c) => c.from).join(' ← ');
 
   function toggleHighlight(b, { jump = false } = {}) {
     if (state.highlight?.name === b.name) return clearHighlight();
@@ -686,13 +710,36 @@
     const contText = h.continuedBy.length
       ? ` · ${h.continuedBy.map((c) => (c.merged ? `gemergt in ${c.name}${c.merged.pr ? ` über PR #${c.merged.pr}` : ''}` : `weitergeführt in ${c.name} (+${c.added})`)).join(', ')}`
       : h.cont.size ? ` · ${h.cont.size} Commit${h.cont.size === 1 ? '' : 's'} bauen darauf auf` : '';
-    els.statusLeft.textContent = `Fokus: ${h.name} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} Commit${other === 1 ? '' : 's'} darüber nicht enthalten${equivText} · Esc zum Aufheben`;
+    const originPart = h.origin.length ? ` · abgezweigt aus ${originText(h.origin)}` : '';
+    els.statusLeft.textContent = `Fokus: ${h.name}${originPart} · letzter Commit ${dtf.format(h.time)} (${relTime(h.time)})${contText} · ${other} Commit${other === 1 ? '' : 's'} darüber nicht enthalten${equivText} · Esc zum Aufheben`;
   }
 
   function equivLabel(h) {
     const n = h.equiv.size;
     const merges = [...h.equiv].every((x) => state.data.commits[state.rowByHash.get(x)]?.parents.length > 1);
     return merges ? `${n} leere${n === 1 ? 'r' : ''} Merge${n === 1 ? '' : 's'}` : `${n} leere${n === 1 ? 'r' : ''} Commit${n === 1 ? '' : 's'}`;
+  }
+
+  /** Anfangs-Linie des fokussierten Branches: wo er abgezweigt ist und woher er ursprünglich stammt. */
+  function focusStartEl() {
+    const h = state.highlight;
+    const first = h?.origin[0];
+    const row = first && state.rowByHash.get(first.at);
+    if (row == null) return null;
+    const el = document.createElement('div');
+    el.className = 'focus-end focus-start';
+    el.style.top = `${row * ROW_H}px`;
+    el.style.setProperty('--fc', branchColor(h.name));
+    const chain = h.origin.map((c, i) => `<b class="fs-b" style="--bc:${branchColor(c.from)}" data-jump="${esc(c.at)}" title="${i === 0 ? `Abzweigpunkt ${short(c.at)}` : `${esc(h.origin[i - 1].from)} zweigt bei ${short(c.at)} aus ${esc(c.from)} ab`} – Klick springt dorthin">${esc(c.from)}</b>`).join('<span class="fs-arrow">←</span>');
+    el.innerHTML = `
+      <div class="focus-line"></div>
+      <span class="focus-label fs-label" title="${esc(h.name)} zweigt bei ${short(first.at)} ab · ${first.ahead} Commit(s) seitdem · Ursprung: ${esc(originText(h.origin))}">
+        <span class="fl-start">${I('branch')} Anfang von <b>${esc(h.name)}</b> · aus ${chain}</span></span>`;
+    el.querySelectorAll('[data-jump]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      jumpToCommit(b.dataset.jump);
+    }));
+    return el;
   }
 
   /** Trennlinie an der Spitze des fokussierten Branches. */
@@ -849,11 +896,14 @@
     for (let i = start; i < end; i++) frag.appendChild(rowEl(i, gw));
     for (let i = start; i < end; i++) {
       if (state.highlight?.tipRow === i) continue; // dort sitzt schon die Fokus-Linie
+      if (state.highlight?.origin.length && state.rowByHash.get(state.highlight.origin[0].at) === i) continue; // dort sitzt die Anfangs-Linie
       const fm = forkMarkerEl(i, gw);
       if (fm) frag.appendChild(fm);
     }
     const marker = focusMarkerEl();
     if (marker) frag.appendChild(marker);
+    const startMarker = focusStartEl();
+    if (startMarker) frag.appendChild(startMarker);
     els.rows.replaceChildren(frag);
   }
 
@@ -1341,6 +1391,7 @@
       await window.api.fetch(state.repo);
       toast('Fetch abgeschlossen');
       await loadGraph({ silent: true });
+      checkPrWatch(true);
     } catch (err) {
       toast(cleanErr(err), true);
     } finally {
@@ -1370,8 +1421,29 @@
   setInterval(() => {
     if (state.repo && Date.now() - state.lastLoad >= AUTO_REFRESH_MS - 1000) loadGraph({ silent: true });
   }, AUTO_REFRESH_MS);
+  // Pull Requests mit „nach dem Mergen löschen“ alle 5 Minuten prüfen
+  setInterval(() => checkPrWatch(true), 5 * 60 * 1000);
 
   document.querySelectorAll('#details-tabs button').forEach((b) => b.addEventListener('click', () => setDetailsTab(b.dataset.tab)));
+
+  /**
+   * Gemerkte PRs prüfen und – wenn gemergt – deren Branch löschen lassen.
+   * Höchstens alle 2 Minuten je Repository, außer force.
+   */
+  const prChecked = new Map();
+  async function checkPrWatch(force = false) {
+    const repo = state.repo;
+    if (!repo || (!force && Date.now() - (prChecked.get(repo) || 0) < 2 * 60 * 1000)) return;
+    prChecked.set(repo, Date.now());
+    let res;
+    try { res = await window.api.checkPrWatch(repo); } catch { return; }
+    if (!res?.length || state.repo !== repo) return;
+    const msgs = res.map((r) => (r.closed
+      ? `PR #${r.pr} wurde ohne Merge geschlossen – „${r.branch}“ bleibt bestehen.`
+      : `PR #${r.pr} ist gemergt – Branch „${r.branch}“ gelöscht${r.remoteDeleted && r.localDeleted ? ' (GitHub und lokal)' : r.localDeleted ? ' (lokal)' : ' (GitHub)'}.${r.errors.length ? ' ' + r.errors.join(' ') : ''}`));
+    toast(msgs.join('\n'), res.some((r) => r.errors?.length));
+    loadGraph({ silent: true });
+  }
 
   /** Eigene Farbe für einen Branch setzen (null = zurücksetzen) und alles neu zeichnen. */
   async function setBranchColor(name, color) {
@@ -1419,6 +1491,7 @@
     plainName,
     setBranchColor,
     setBranchHidden,
+    checkPrWatch,
     applyColors,
     toast,
     cleanErr,
