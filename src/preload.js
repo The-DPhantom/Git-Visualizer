@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   setLanguage: (lang) => ipcRenderer.invoke('settings:setLanguage', lang),
   setBranchColor: (repo, name, color) => ipcRenderer.invoke('settings:setBranchColor', repo, name, color),
   setBranchHidden: (repo, name, hidden) => ipcRenderer.invoke('settings:setBranchHidden', repo, name, hidden),
+  setDeletedShown: (repo, name, shown) => ipcRenderer.invoke('settings:setDeletedShown', repo, name, shown),
   createBranch: (repo, opts) => ipcRenderer.invoke('branch:create', repo, opts),
   deleteBranch: (repo, opts) => ipcRenderer.invoke('branch:delete', repo, opts),
   checkoutBranch: (repo, name) => ipcRenderer.invoke('branch:checkout', repo, name),

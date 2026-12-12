@@ -14,7 +14,7 @@ function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
-const DEFAULT_SETTINGS = { repos: [], lastRepo: null, language: 'de', branchColors: {}, hiddenBranches: {} };
+const DEFAULT_SETTINGS = { repos: [], lastRepo: null, language: 'de', branchColors: {}, hiddenBranches: {}, shownDeleted: {} };
 
 function loadSettings() {
   let s;
@@ -27,6 +27,7 @@ function loadSettings() {
   if (!['de', 'en'].includes(s.language)) s.language = 'de';
   if (!s.branchColors || typeof s.branchColors !== 'object') s.branchColors = {};
   if (!s.hiddenBranches || typeof s.hiddenBranches !== 'object') s.hiddenBranches = {};
+  if (!s.shownDeleted || typeof s.shownDeleted !== 'object') s.shownDeleted = {};
   return s;
 }
 
@@ -205,6 +206,19 @@ ipcMain.handle('settings:setBranchHidden', (_e, repo, name, hidden) => {
   else delete s.hiddenBranches[repo];
   saveSettings(s);
   return s.hiddenBranches[repo] || [];
+});
+
+// Gelöschte Branches (aus Merge-Nachrichten) sind standardmäßig ausgeblendet; hier die eingeblendeten
+ipcMain.handle('settings:setDeletedShown', (_e, repo, name, shown) => {
+  const s = loadSettings();
+  const set = new Set(s.shownDeleted[repo] || []);
+  if (name == null) set.clear();
+  else if (shown) set.add(String(name));
+  else set.delete(String(name));
+  if (set.size) s.shownDeleted[repo] = [...set].sort();
+  else delete s.shownDeleted[repo];
+  saveSettings(s);
+  return s.shownDeleted[repo] || [];
 });
 
 ipcMain.handle('repos:add', async () => {

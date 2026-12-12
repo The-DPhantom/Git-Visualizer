@@ -600,3 +600,18 @@ pre.c-add { border-color: #1f5c43; background: #3ecf8e0d; color: #a8f0cf; }
 .branch-item.is-hidden { opacity: .75; cursor: default; align-items: center; }
 .branch-item.is-hidden .bname { text-decoration: line-through; text-decoration-color: #ffffff44; }
 .branch-item.is-hidden .dot { margin-top: 0; }
+
+/* Gelöschte Branches (aus Merge-Nachrichten) */
+.deleted-group { cursor: pointer; user-select: none; color: #c9a0a0; }
+.deleted-group:hover { color: #ffd0d0; }
+.deleted-all { font-size: 11px; padding: 0 8px 4px 24px; color: var(--muted); }
+.branch-item.deleted-item { align-items: center; }
+.branch-item.deleted-item .bname { font-style: italic; text-decoration: line-through; text-decoration-color: #ff6b6b88; }
+.branch-item.deleted-item:not(.shown) { opacity: .6; }
+.branch-item.deleted-item.shown { background: repeating-linear-gradient(135deg, transparent 0 6px, #ffffff06 6px 12px); }
+.branch-item.deleted-item.highlighted { box-shadow: inset 3px 0 0 var(--bc); }
+.branch-item .dot.ghost-dot { margin-top: 0; background: transparent !important; border: 2px dashed var(--bc); width: 7px; height: 7px; }
+.branch-item.deleted-item .btn.small { flex-shrink: 0; padding: 2px 7px; font-size: 11px; }
+.branch-item.deleted-item .bfork .link { cursor: pointer; color: var(--accent); }
+.ref.ghost { border-style: dashed !important; font-style: italic; cursor: pointer; }
+.ref.ghost .ghost-tag { font-style: normal; font-size: 9.5px; text-transform: uppercase; letter-spacing: .5px; padding: 0 4px; margin-left: 3px; border-radius: 6px; background: #ff6b6b33; color: #ff9b9b; }

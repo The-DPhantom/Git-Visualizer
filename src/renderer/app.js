@@ -45,11 +45,13 @@
     totalCommits: 0,
     customColors: {}, // Branchname (ohne Remote) -> '#rrggbb'
     laneOverride: new Map(), // Farbindex -> eigene Farbe
+    deleted: new Map(), // Name -> gelöschter Branch { name, hash, pr, merge, commits }
     allByHash: new Map(), // alle geladenen Commits (auch bei „Nur Struktur“)
     detailsTab: localStorage.getItem('detailsTab') === 'files' ? 'files' : 'overview',
   };
   // Globale Einstellungen (auch für chat.js / branches.js)
-  window.AppSettings = { language: 'de', branchColors: {} };
+  window.AppSettings = { language: 'de', branchColors: {}, shownDeleted: {} };
+  const deletedShown = (name) => (window.AppSettings.shownDeleted[state.repo] || []).includes(name);
 
   // ---------- Hilfsfunktionen ----------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,6 +85,25 @@
     return b ? plainName(b) : name;
   }
   const customColor = (name) => (name ? state.customColors[colorKey(name)] || null : null);
+
+  /**
+   * Gelöschte Branches (Name aus Merge-Nachrichten): je Name die neueste Spitze,
+   * PR-Nummer, Merge-Commit und Anzahl der Commits, die nur ihm gehören.
+   */
+  function collectDeleted(data, ghosts, owner, live) {
+    const liveNames = new Set(live.map((b) => plainName(b)));
+    const res = new Map();
+    for (const c of data.commits) { // neueste zuerst
+      const g = ghosts.get(c.hash);
+      if (!g?.name || liveNames.has(g.name) || res.has(g.name)) continue;
+      res.set(g.name, { name: g.name, hash: c.hash, pr: g.pr, merge: g.merge, remote: false, deleted: true, date: c.time, commits: 0 });
+    }
+    for (const info of owner.values()) {
+      const d = info.deleted && res.get(info.name);
+      if (d) d.commits++;
+    }
+    return res;
+  }
 
   /** Spurfarben aus den eigenen Branch-Farben ableiten (Besitzer der obersten Zeile je Spurfarbe). */
   function computeLaneOverrides() {
@@ -210,6 +231,7 @@
       state.owner = owner;
       state.ghosts = ghosts;
       state.allByHash = new Map(data.commits.map((c) => [c.hash, c]));
+      state.deleted = collectDeleted(data, ghosts, owner, shownBranches);
       state.customColors = window.AppSettings.branchColors[repo] || {};
       if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set([...forkPoints.keys(), ...ghosts.keys()]));
       if (els.content.checked) data.commits = sinkEmptyCommits(data.commits);
@@ -220,7 +242,8 @@
       computeLaneOverrides();
       state.selected = prevSelectedHash && state.rowByHash.has(prevSelectedHash) ? state.rowByHash.get(prevSelectedHash) : -1;
       if (state.highlight) {
-        const b = data.branches.find((x) => x.name === state.highlight.name);
+        const b = data.branches.find((x) => x.name === state.highlight.name)
+          || (deletedShown(state.highlight.name) ? state.deleted.get(state.highlight.name) : null);
         state.highlight = b ? makeHighlight(b) : null;
       }
       state.lastLoad = Date.now();
@@ -294,7 +317,78 @@
     if (!local.length && !remote.length) {
       els.branchList.innerHTML = '<p class="hint">Keine Branches gefunden.</p>';
     }
+    renderDeletedGroup(q);
     renderHiddenGroup(q);
+  }
+
+  /**
+   * Gruppe „Gelöscht“: Branches, die es nicht mehr gibt (Name aus Merge-Nachrichten).
+   * Standardmäßig ausgeblendet – einzeln einblendbar, dann im Graph als ⌀-Label und fokussierbar.
+   */
+  function renderDeletedGroup(q) {
+    const list = [...state.deleted.values()].filter((d) => !q || d.name.toLowerCase().includes(q));
+    if (!list.length) return;
+    const shownCount = list.filter((d) => deletedShown(d.name)).length;
+    const open = localStorage.getItem('deletedOpen') === '1';
+    const h = document.createElement('div');
+    h.className = 'branch-group deleted-group';
+    h.innerHTML = `<span>${open ? '▾' : '▸'} ⌀ Gelöscht (${list.length})${shownCount ? ` · ${shownCount} eingeblendet` : ''}</span>`;
+    h.title = 'Branches, die es nicht mehr gibt – erkannt aus Merge-Nachrichten. Standardmäßig ausgeblendet.';
+    h.addEventListener('click', () => {
+      localStorage.setItem('deletedOpen', open ? '' : '1');
+      renderBranches();
+    });
+    els.branchList.appendChild(h);
+    if (!open) return;
+    if (list.length > 1) {
+      const all = document.createElement('div');
+      all.className = 'deleted-all';
+      all.innerHTML = `<button class="link-btn" data-all="1">Alle einblenden</button>${shownCount ? ' · <button class="link-btn" data-all="0">Alle ausblenden</button>' : ''}`;
+      all.addEventListener('click', (e) => {
+        const v = e.target.dataset?.all;
+        if (v != null) setDeletedShown(v === '1' ? list.map((d) => d.name) : null, v === '1');
+      });
+      els.branchList.appendChild(all);
+    }
+    for (const d of list) {
+      const shown = deletedShown(d.name);
+      const color = branchColor(d.name);
+      const div = document.createElement('div');
+      div.className = 'branch-item deleted-item' + (shown ? ' shown' : '') + (state.highlight?.name === d.name ? ' highlighted' : '');
+      div.style.setProperty('--bc', color);
+      div.title = `Gelöschter Branch „${d.name}“\n${d.pr ? `Über PR #${d.pr}` : 'Per Merge'} eingeflossen (${short(d.merge)})\nLetzter Commit: ${dtf.format(d.date)}${shown ? '\n\nKlick: Branch fokussieren' : '\n\nAusgeblendet – „Einblenden“ zeigt ihn im Graph'}`;
+      div.innerHTML = `<span class="dot ghost-dot"></span><div class="bmain"><div class="btop"><span class="bname">${esc(d.name)}</span><span class="badge gone">gelöscht</span></div>
+        <div class="bfork">${d.pr ? `PR #${esc(d.pr)}` : 'gemergt'} in <span class="link mono" data-jump="${esc(d.merge)}">${short(d.merge)}</span> · ${d.commits} Commit${d.commits === 1 ? '' : 's'} · ${esc(relTime(d.date))}</div></div>
+        <button class="btn small" data-toggle title="${shown ? 'Wieder ausblenden' : 'Im Graph anzeigen'}">${shown ? '🙈' : '👁 Einblenden'}</button>`;
+      div.querySelector('[data-jump]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        jumpToCommit(d.merge);
+      });
+      div.querySelector('[data-toggle]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        setDeletedShown([d.name], !shown);
+      });
+      div.addEventListener('click', () => {
+        if (!shown) return setDeletedShown([d.name], true).then(() => toggleHighlight(state.deleted.get(d.name), { jump: true }));
+        toggleHighlight(d, { jump: true });
+      });
+      els.branchList.appendChild(div);
+    }
+  }
+
+  /** Gelöschte Branches ein-/ausblenden (names = null: alle ausblenden). */
+  async function setDeletedShown(names, shown) {
+    if (!state.repo) return;
+    let cur = window.AppSettings.shownDeleted[state.repo] || [];
+    if (names == null) cur = await window.api.setDeletedShown(state.repo, null, false);
+    else for (const n of names) cur = await window.api.setDeletedShown(state.repo, n, shown);
+    window.AppSettings.shownDeleted[state.repo] = cur;
+    if (!shown && state.highlight && state.deleted.has(state.highlight.name) && (names == null || names.includes(state.highlight.name))) {
+      state.highlight = null;
+      if (state.baseStatus) els.statusLeft.textContent = state.baseStatus;
+    }
+    renderBranches();
+    renderVisible();
   }
 
   /** Eingeklappte Gruppe „Ausgeblendet“ mit Einblenden-Knopf je Branch. */
@@ -414,7 +508,7 @@
   function branchColor(name) {
     const own = customColor(name);
     if (own) return own;
-    const b = state.data?.branches.find((x) => x.name === name);
+    const b = state.data?.branches.find((x) => x.name === name) || state.deleted.get(name);
     const row = b && state.rowByHash.get(b.hash);
     return row != null ? colorOf(state.layout.rows[row].color) : '#8b93a7';
   }
@@ -714,8 +808,9 @@
       })
       .join('');
     const g = state.ghosts.get(c.hash);
-    const ghost = g
-      ? `<span class="ref ghost" style="color:${color};border-color:${color}" title="Branch „${esc(g.name)}“ gibt es nicht mehr – ${g.pr ? `über PR #${esc(g.pr)}` : 'per Merge'} (${short(g.merge)}) eingeflossen. Der Name stammt aus der Merge-Nachricht.">⌀ ${esc(g.name)}</span>`
+    // Gelöschte Branches nur zeigen, wenn eingeblendet (standardmäßig ausgeblendet)
+    const ghost = g && deletedShown(g.name)
+      ? `<span class="ref ghost" data-deleted="${esc(g.name)}" style="color:${color};border-color:${color}" title="Gelöschter Branch „${esc(g.name)}“ – ${g.pr ? `über PR #${esc(g.pr)}` : 'per Merge'} (${short(g.merge)}) eingeflossen. Der Name stammt aus der Merge-Nachricht. Klick: Branch fokussieren">⌀ ${esc(g.name)} <span class="ghost-tag">gelöscht</span></span>`
       : '';
     const hidden = c.hidden ? `<span class="hidden-count" title="${c.hidden} Commit(s) dazwischen ausgeblendet">⋯ ${c.hidden}</span>` : '';
     const empty = c.emptyOf
@@ -1062,6 +1157,11 @@
       const b = state.data?.branches.find((x) => x.name === pill.dataset.focus);
       if (b) toggleHighlight(b);
     }
+    const ghostPill = e.target.closest('[data-deleted]');
+    if (ghostPill) {
+      const d = state.deleted.get(ghostPill.dataset.deleted);
+      if (d) toggleHighlight(d);
+    }
     const row = e.target.closest('.row');
     if (row) selectRow(Number(row.dataset.row));
   });
@@ -1243,6 +1343,7 @@
     const s = await window.api.getSettings();
     window.AppSettings.language = s.language === 'en' ? 'en' : 'de';
     window.AppSettings.branchColors = s.branchColors || {};
+    window.AppSettings.shownDeleted = s.shownDeleted || {};
     state.repos = s.repos || [];
     renderRepos();
     if (s.lastRepo && state.repos.includes(s.lastRepo)) openRepo(s.lastRepo);
