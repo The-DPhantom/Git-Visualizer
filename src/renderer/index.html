@@ -22,20 +22,20 @@
       <header>
         <h2>Repositories</h2>
         <div class="side-actions">
-          <button id="btn-add" class="icon-btn" title="Repository hinzufügen">＋</button>
-          <button id="btn-scan" class="icon-btn" title="Ordner nach Repositories durchsuchen">⌕</button>
+          <button id="btn-add" class="icon-btn" data-icon="plus" title="Repository hinzufügen"></button>
+          <button id="btn-scan" class="icon-btn" data-icon="search" title="Ordner nach Repositories durchsuchen"></button>
         </div>
       </header>
       <ul id="repo-list" class="list"></ul>
-      <p id="repo-empty" class="hint hidden">Noch keine Repositories. Füge eins mit <b>＋</b> hinzu oder durchsuche einen Ordner mit <b>⌕</b>.</p>
+      <p id="repo-empty" class="hint hidden">Noch keine Repositories. Füge eins mit <b>Hinzufügen</b> (Plus) hinzu oder durchsuche einen Ordner (Lupe).</p>
     </section>
 
     <section class="side-section grow">
       <header>
         <h2>Branches <span id="branch-count" class="muted"></span></h2>
         <div class="side-actions">
-          <button id="btn-new-branch" class="icon-btn" title="Neuen Branch erstellen">＋</button>
-          <button id="btn-new-pr" class="icon-btn" title="Pull Request erstellen">⇄</button>
+          <button id="btn-new-branch" class="icon-btn" data-icon="plus" title="Neuen Branch erstellen"></button>
+          <button id="btn-new-pr" class="icon-btn" data-icon="pr" title="Pull Request erstellen"></button>
         </div>
       </header>
       <input id="branch-filter" class="input" type="search" placeholder="Branches filtern…" />
@@ -74,9 +74,9 @@
           <option value="10000">10000</option>
         </select>
         <button id="btn-fetch" class="btn" title="git fetch --all --prune">Fetch</button>
-        <button id="btn-refresh" class="btn" title="Neu laden (F5)">⟳</button>
-        <button id="btn-chat" class="btn chat-toggle" title="KI-Assistent: Befehle im Repository ausführen (Strg+K)">✦ KI</button>
-        <button id="btn-settings" class="btn" title="Einstellungen (Sprache, Branch-Farben)">⚙</button>
+        <button id="btn-refresh" class="btn icon-only" data-icon="refresh" title="Neu laden (F5)"></button>
+        <button id="btn-chat" class="btn chat-toggle" data-icon="sparkle" title="KI-Assistent: Befehle im Repository ausführen (Strg+K)">KI</button>
+        <button id="btn-settings" class="btn" data-icon="settings" title="Einstellungen (Sprache, Branch-Farben)">Einstellungen</button>
       </div>
     </div>
 
@@ -111,7 +111,7 @@
       <aside id="details" class="hidden">
         <div class="details-head">
           <h3>Commit-Details</h3>
-          <button id="btn-close-details" class="icon-btn" title="Schließen">✕</button>
+          <button id="btn-close-details" class="icon-btn" data-icon="x" title="Schließen"></button>
         </div>
         <div id="details-tabs" class="tabs">
           <button data-tab="overview" class="active">Übersicht &amp; Vergleich</button>
@@ -127,9 +127,9 @@
             <label class="chat-auto" title="Alle Befehle ohne Rückfrage ausführen">
               <input type="checkbox" id="chat-auto" /> ohne Rückfrage
             </label>
-            <button id="btn-auth" class="icon-btn auth-btn" title="Claude-Konto">👤<span class="auth-dot"></span></button>
-            <button id="btn-chat-reset" class="icon-btn" title="Neuer Chat">⟲</button>
-            <button id="btn-chat-close" class="icon-btn" title="Schließen (Strg+K)">✕</button>
+            <button id="btn-auth" class="icon-btn auth-btn" data-icon="user" title="Claude-Konto"><span class="auth-dot"></span></button>
+            <button id="btn-chat-reset" class="icon-btn" data-icon="reset" title="Neuer Chat"></button>
+            <button id="btn-chat-close" class="icon-btn" data-icon="x" title="Schließen (Strg+K)"></button>
           </div>
         </div>
         <div id="auth-panel" class="auth-panel hidden"></div>
@@ -163,6 +163,7 @@
   <div id="modal-backdrop" class="modal-backdrop hidden"><div id="modal" class="modal" role="dialog" aria-modal="true"></div></div>
   <div id="ctx-menu" class="ctx-menu hidden"></div>
 
+  <script src="icons.js"></script>
   <script src="graph.js"></script>
   <script src="compare.js"></script>
   <script src="app.js"></script>

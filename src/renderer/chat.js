@@ -81,7 +81,7 @@
         </div>`;
     }
     if (auth.error) html += `<div class="auth-error">${md(auth.error)}</div>`;
-    html += '<button class="icon-btn auth-close" data-act="close" title="Schließen">✕</button>';
+    html += `<button class="icon-btn auth-close" data-act="close" title="Schließen">${window.Icons.icon('x')}</button>`;
     authPanel.innerHTML = html;
 
     const on = (act, fn) => authPanel.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
@@ -166,12 +166,12 @@
     };
     switch (name) {
       case 'Bash': return { icon: '$', text: input.command, note: input.description };
-      case 'Edit': return { icon: '✎', text: rel(input.file_path), note: 'Datei bearbeiten' };
-      case 'Write': return { icon: '✎', text: rel(input.file_path), note: 'Datei schreiben' };
-      case 'Read': return { icon: '📄', text: rel(input.file_path), note: 'Datei lesen' };
-      case 'Glob': return { icon: '🔍', text: input.pattern, note: 'Dateien suchen' };
-      case 'Grep': return { icon: '🔍', text: input.pattern, note: 'Text suchen' };
-      default: return { icon: '⚙', text: name, note: '' };
+      case 'Edit': return { icon: 'edit', text: rel(input.file_path), note: 'Datei bearbeiten' };
+      case 'Write': return { icon: 'edit', text: rel(input.file_path), note: 'Datei schreiben' };
+      case 'Read': return { icon: 'file', text: rel(input.file_path), note: 'Datei lesen' };
+      case 'Glob': return { icon: 'search', text: input.pattern, note: 'Dateien suchen' };
+      case 'Grep': return { icon: 'search', text: input.pattern, note: 'Text suchen' };
+      default: return { icon: 'settings', text: name, note: '' };
     }
   }
 
@@ -251,7 +251,7 @@
 
     div.innerHTML = `
       <div class="c-tool-head">
-        <span class="c-tool-icon">${esc(s.icon)}</span>
+        <span class="c-tool-icon">${window.Icons.icon(s.icon) || esc(s.icon)}</span>
         <code class="c-tool-cmd">${esc(s.text)}</code>
         ${status}
       </div>
@@ -261,9 +261,9 @@
         <div class="c-actions">
           <button class="btn primary" data-act="approve">Ausführen</button>
           <button class="btn" data-act="deny">Ablehnen</button>
-          <button class="btn${e.fbOpen ? ' active' : ''}" data-act="fb-toggle" title="Frage zum Befehl stellen oder eine Änderung wünschen">💬 Rückfrage / Ändern</button>
+          <button class="btn${e.fbOpen ? ' active' : ''}" data-act="fb-toggle" title="Frage zum Befehl stellen oder eine Änderung wünschen">${window.Icons.icon('message')}Rückfrage / Ändern</button>
         </div>${feedbackHtml}` : ''}
-      ${p?.state === 'feedback' ? `<div class="c-feedback">💬 ${esc(e.feedback)}</div>` : ''}
+      ${p?.state === 'feedback' ? `<div class="c-feedback">${window.Icons.icon('message')}${esc(e.feedback)}</div>` : ''}
       ${showOutput ? `<details class="c-out"${e.isError ? ' open' : ''}><summary>Ausgabe</summary><pre>${esc(e.output)}</pre></details>` : ''}`;
 
     const on = (act, fn) => div.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);

@@ -64,7 +64,7 @@
     const names = opts.branches.map((b) => b.name);
     quick.innerHTML = opts.suggest
       .filter((n, i, arr) => n && arr.indexOf(n) === i)
-      .map((n) => `<span class="d-chip" data-pick="${esc(n)}">⇄ ${esc(n)}</span>`).join('');
+      .map((n) => `<span class="d-chip" data-pick="${esc(n)}">${window.Icons.icon('swap')}${esc(n)}</span>`).join('');
 
     let active = -1;
     function renderList() {
@@ -149,7 +149,7 @@
       result.innerHTML = `
         <div class="cmp-head">
           <span class="cmp-name" style="--c:${ca}" title="Stand A: ${esc(A)}">${esc(A)}</span>
-          <button class="icon-btn cmp-swap" title="Seiten tauschen">⇄</button>
+          <button class="icon-btn cmp-swap" title="Seiten tauschen">${window.Icons.icon('swap')}</button>
           <span class="cmp-name" style="--c:${cb}" title="Stand B: ${esc(B)}">${esc(B)}</span>
           <button class="icon-btn cmp-wide" title="Panel breiter/schmaler">⤢</button>
         </div>

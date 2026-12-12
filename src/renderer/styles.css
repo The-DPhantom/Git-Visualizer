@@ -126,8 +126,8 @@ button { font: inherit; color: inherit; }
 
 #viewport { flex: 1; overflow: auto; position: relative; }
 #spacer { width: 1px; }
-#graph-svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
-#rows { position: absolute; left: 0; right: 0; top: 0; z-index: 1; }
+#graph-svg { position: absolute; left: 0; top: 16px; pointer-events: none; z-index: 2; overflow: visible; }
+#rows { position: absolute; left: 0; right: 0; top: 16px; z-index: 1; }
 .row {
   position: absolute; left: 0; right: 0; height: var(--row-h);
   display: flex; align-items: center; cursor: pointer; border-radius: 0;
@@ -615,3 +615,60 @@ pre.c-add { border-color: #1f5c43; background: #3ecf8e0d; color: #a8f0cf; }
 .branch-item.deleted-item .bfork .link { cursor: pointer; color: var(--accent); }
 .ref.ghost { border-style: dashed !important; font-style: italic; cursor: pointer; }
 .ref.ghost .ghost-tag { font-style: normal; font-size: 9.5px; text-transform: uppercase; letter-spacing: .5px; padding: 0 4px; margin-left: 3px; border-radius: 6px; background: #ff6b6b33; color: #ff9b9b; }
+
+/* ---------- Icons ---------- */
+.ic { width: 14px; height: 14px; flex-shrink: 0; vertical-align: -2px; }
+.btn .ic, .ctx-menu button .ic, .link-btn .ic { margin-right: 5px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; }
+.btn.icon-only .ic { margin: 0; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; position: relative; }
+.icon-btn .ic { width: 15px; height: 15px; margin: 0; }
+.btn.small .ic { width: 12px; height: 12px; margin-right: 4px; }
+.focus-close { display: inline-flex; align-items: center; justify-content: center; }
+.focus-close .ic { width: 10px; height: 10px; margin: 0; }
+.ref .ic, .d-chip .ic { width: 11px; height: 11px; margin-right: 3px; vertical-align: -1px; }
+.c-tool-icon .ic { width: 13px; height: 13px; }
+.c-feedback .ic { margin-right: 5px; }
+.ctx-menu button { display: flex; align-items: center; }
+.s-name .ic { margin-right: 6px; opacity: .7; }
+
+/* ---------- Seitenleiste: Namen vollständig ---------- */
+.branch-item .bname {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+  line-height: 1.35; font-size: 12.5px;
+}
+.bmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
+.branch-item .bfork { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+button.dot { border: 0; padding: 0; margin-top: 4px; }
+.branch-item .dot.ghost-dot { margin-top: 4px; }
+.b-actions .btn.small { padding: 2px 7px; font-size: 11px; }
+.branch-item.deleted-item { align-items: flex-start; }
+.branch-item.deleted-item .b-actions { margin-top: 4px; }
+.branch-item.deleted-item .bmain .bname { text-decoration: line-through; text-decoration-color: #ff6b6b88; font-style: italic; }
+.s-swatch { border: 1px solid #ffffff33; padding: 0; }
+.s-name.s-deleted { font-style: italic; }
+
+/* ---------- Farbdialog ---------- */
+.color-pop {
+  position: fixed; z-index: 400; width: 252px; background: #1f2431; border: 1px solid #3a4152;
+  border-radius: 10px; padding: 12px; box-shadow: 0 14px 40px #000b; font-size: 12.5px;
+}
+.color-pop.hidden { display: none; }
+.cp-title { font-weight: 600; margin-bottom: 8px; overflow-wrap: anywhere; }
+.cp-preview { display: flex; align-items: center; gap: 0; margin-bottom: 10px; }
+.cp-old, .cp-new { width: 34px; height: 26px; border: 1px solid #ffffff33; }
+.cp-old { border-radius: 6px 0 0 6px; }
+.cp-new { border-radius: 0 6px 6px 0; border-left: 0; margin-right: 8px; }
+.cp-hex { flex: 1; min-width: 0; font-family: Consolas, monospace; padding: 4px 8px; }
+.cp-swatches { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 12px; }
+.cp-sw {
+  position: relative; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.cp-sw:hover { border-color: #ffffff66; }
+.cp-sw.active { border-color: #fff; box-shadow: 0 0 0 1px #0f1117 inset; }
+.cp-custom { background: conic-gradient(#ff6b6b, #f2c94c, #3ecf8e, #2dd4d4, #4f9dff, #b48cff, #e15aa5, #ff6b6b); color: #fff; }
+.cp-custom .ic { filter: drop-shadow(0 0 2px #000); }
+.cp-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
+.cp-actions { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.cp-right { display: flex; gap: 6px; }

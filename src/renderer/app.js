@@ -6,6 +6,7 @@
   let ROW_H = SIZES.list.row;
   let LANE_W = SIZES.list.lane;
   const GRAPH_PAD = 10;
+  const TOP_PAD = 16; // Luft über der ersten Zeile, damit Markierungen dort nicht abgeschnitten werden
   const MAX_LANES = 40;
   const OVERSCAN = 15;
   const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
@@ -54,6 +55,9 @@
   const deletedShown = (name) => (window.AppSettings.shownDeleted[state.repo] || []).includes(name);
 
   // ---------- Hilfsfunktionen ----------
+  const I = (n) => window.Icons.icon(n);
+  /** Branchname mit Umbruchstellen nach „/“, „-“ und „_“ (für lange Namen in der Seitenleiste). */
+  const breakable = (name) => esc(name).replace(/([/_-])/g, '$1<wbr>');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const short = (h) => (h || '').slice(0, 8);
   const rtf = new Intl.RelativeTimeFormat('de', { numeric: 'auto' });
@@ -141,8 +145,8 @@
           <div class="repo-name">${esc(baseName(repo))}</div>
           <div class="repo-path">${esc(repo)}</div>
         </div>
-        <button class="icon-btn repo-menu" data-act="folder" title="Im Explorer öffnen">📂</button>
-        <button class="icon-btn repo-menu" data-act="remove" title="Aus Liste entfernen">✕</button>`;
+        <button class="icon-btn repo-menu" data-act="folder" title="Im Explorer öffnen">${I('folder')}</button>
+        <button class="icon-btn repo-menu" data-act="remove" title="Aus Liste entfernen">${I('x')}</button>`;
       li.addEventListener('click', async (e) => {
         const act = e.target.dataset?.act;
         if (act === 'folder') { e.stopPropagation(); window.api.openFolder(repo); return; }
@@ -357,9 +361,18 @@
       div.className = 'branch-item deleted-item' + (shown ? ' shown' : '') + (state.highlight?.name === d.name ? ' highlighted' : '');
       div.style.setProperty('--bc', color);
       div.title = `Gelöschter Branch „${d.name}“\n${d.pr ? `Über PR #${d.pr}` : 'Per Merge'} eingeflossen (${short(d.merge)})\nLetzter Commit: ${dtf.format(d.date)}${shown ? '\n\nKlick: Branch fokussieren' : '\n\nAusgeblendet – „Einblenden“ zeigt ihn im Graph'}`;
-      div.innerHTML = `<span class="dot ghost-dot"></span><div class="bmain"><div class="btop"><span class="bname">${esc(d.name)}</span><span class="badge gone">gelöscht</span></div>
-        <div class="bfork">${d.pr ? `PR #${esc(d.pr)}` : 'gemergt'} in <span class="link mono" data-jump="${esc(d.merge)}">${short(d.merge)}</span> · ${d.commits} Commit${d.commits === 1 ? '' : 's'} · ${esc(relTime(d.date))}</div></div>
-        <button class="btn small" data-toggle title="${shown ? 'Wieder ausblenden' : 'Im Graph anzeigen'}">${shown ? '🙈' : '👁 Einblenden'}</button>`;
+      div.innerHTML = `<button class="dot ghost-dot" data-color-anchor title="Farbe von „${esc(d.name)}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(d.name)}">${breakable(d.name)}</div><div class="bmeta"><span class="badge gone">gelöscht</span></div>
+        <div class="bfork">${d.pr ? `PR #${esc(d.pr)}` : 'gemergt'} in <span class="link mono" data-jump="${esc(d.merge)}">${short(d.merge)}</span> · ${d.commits} Commit${d.commits === 1 ? '' : 's'} · ${esc(relTime(d.date))}</div>
+        <div class="b-actions">
+          <button class="btn small" data-toggle title="${shown ? 'Wieder ausblenden' : 'Im Graph anzeigen'}">${shown ? `${I('eyeOff')}Ausblenden` : `${I('eye')}Einblenden`}</button>
+          <button class="btn small" data-color title="Farbe ändern">${I('palette')}Farbe</button>
+        </div></div>`;
+      const openColor = (e) => {
+        e.stopPropagation();
+        window.Branches?.pickColor(d, e.currentTarget.getBoundingClientRect());
+      };
+      div.querySelector('.dot').addEventListener('click', openColor);
+      div.querySelector('[data-color]').addEventListener('click', openColor);
       div.querySelector('[data-jump]').addEventListener('click', (e) => {
         e.stopPropagation();
         jumpToCommit(d.merge);
@@ -411,7 +424,7 @@
       const div = document.createElement('div');
       div.className = 'branch-item is-hidden';
       div.title = refs.length ? `Ausgeblendet: ${refs.join(', ')}` : `${k} (existiert nicht mehr)`;
-      div.innerHTML = `<span class="dot" style="background:#555b6b"></span><div class="bmain"><div class="btop"><span class="bname">${esc(k)}</span>${refs.length ? '' : '<span class="badge gone">weg</span>'}</div></div><button class="btn small" title="Wieder im Graph und in der Liste anzeigen">👁 Einblenden</button>`;
+      div.innerHTML = `<span class="dot" style="background:#555b6b"></span><div class="bmain"><div class="btop"><span class="bname">${esc(k)}</span>${refs.length ? '' : '<span class="badge gone">weg</span>'}</div></div><button class="btn small" title="Wieder im Graph und in der Liste anzeigen">${I('eye')}Einblenden</button>`;
       div.querySelector('button').addEventListener('click', (e) => {
         e.stopPropagation();
         setBranchHidden(k, false);
@@ -446,18 +459,18 @@
       forkLine = '<div class="bfork muted" title="Erhöhe das Commit-Limit, um den Abzweigpunkt zu finden">Abzweigung nicht im geladenen Bereich</div>';
     }
     div.style.setProperty('--bc', color);
-    div.innerHTML = `<label class="dot" style="background:${color}" title="Farbe von „${esc(colorKey(b.name))}“ ändern"><input type="color" value="${esc(color)}" /></label><div class="bmain"><div class="btop"><span class="bname">${esc(b.name)}</span>${badges.join('')}<span class="badge">${esc(relTime(b.date))}</span></div>${forkLine}</div><button class="icon-btn b-menu" title="Aktionen: Branch erstellen, löschen, Pull Request, Farbe">⋯</button>`;
+    div.innerHTML = `<button class="dot" data-color-anchor style="background:${color}" title="Farbe von „${esc(colorKey(b.name))}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(b.name)}">${breakable(b.name)}</div><div class="bmeta">${badges.join('')}<span class="badge">${esc(relTime(b.date))}</span></div>${forkLine}</div><button class="icon-btn b-menu" title="Aktionen: Branch erstellen, löschen, Pull Request, Farbe">⋯</button>`;
     // Gewählter Branch: Aktionen direkt darunter
     if (state.highlight?.name === b.name) {
       const bar = document.createElement('div');
       bar.className = 'b-actions';
       bar.innerHTML = `
-        ${!b.remote && !isCurrent ? '<button class="btn small" data-act="checkout" title="Auf diesen Branch wechseln">⎇ Auschecken</button>' : ''}
-        <button class="btn small" data-act="new" title="Neuen Branch ab ${esc(b.name)} erstellen">＋ Branch</button>
-        <button class="btn small" data-act="pr" title="Pull Request für ${esc(b.name)} erstellen">⇄ PR</button>
-        <button class="btn small" data-act="color" title="Farbe ändern">🎨</button>
-        <button class="btn small" data-act="hide"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht ausgeblendet werden"' : ' title="Branch (lokal und Remote) im Graph und in der Liste ausblenden"'}>🙈 Ausblenden</button>
-        <button class="btn small danger" data-act="delete"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht gelöscht werden"' : ` title="${esc(b.name)} löschen"`}>🗑</button>`;
+        ${!b.remote && !isCurrent ? `<button class="btn small" data-act="checkout" title="Auf diesen Branch wechseln">${I('checkout')}Auschecken</button>` : ''}
+        <button class="btn small" data-act="new" title="Neuen Branch ab ${esc(b.name)} erstellen">${I('plus')}Branch</button>
+        <button class="btn small" data-act="pr" title="Pull Request für ${esc(b.name)} erstellen">${I('pr')}Pull Request</button>
+        <button class="btn small" data-act="color" title="Farbe ändern">${I('palette')}Farbe</button>
+        <button class="btn small" data-act="hide"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht ausgeblendet werden"' : ' title="Branch (lokal und Remote) im Graph und in der Liste ausblenden"'}>${I('eyeOff')}Ausblenden</button>
+        <button class="btn small danger" data-act="delete"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht gelöscht werden"' : ` title="${esc(b.name)} löschen"`}>${I('trash')}Löschen</button>`;
       bar.addEventListener('click', (e) => {
         e.stopPropagation();
         const act = e.target.closest('[data-act]')?.dataset.act;
@@ -466,7 +479,7 @@
         if (act === 'checkout') B.checkout(b);
         if (act === 'new') B.create({ start: b.name, startLabel: b.name });
         if (act === 'pr') B.pullRequest(b);
-        if (act === 'color') B.pickColor(b);
+        if (act === 'color') B.pickColor(b, e.target.closest('[data-act]').getBoundingClientRect());
         if (act === 'hide') setBranchHidden(b.name, true);
         if (act === 'delete') B.remove(b);
       });
@@ -476,10 +489,10 @@
       e.stopPropagation();
       jumpToCommit(fork.at);
     });
-    const picker = div.querySelector('.dot input');
-    picker.addEventListener('click', (e) => e.stopPropagation());
-    picker.addEventListener('change', () => setBranchColor(b.name, picker.value));
-    div.querySelector('.dot').addEventListener('click', (e) => e.stopPropagation());
+    div.querySelector('.dot').addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.Branches?.pickColor(b, e.currentTarget.getBoundingClientRect());
+    });
     div.querySelector('.b-menu').addEventListener('click', (e) => {
       e.stopPropagation();
       window.Branches?.menu(b, e.currentTarget.getBoundingClientRect());
@@ -637,7 +650,7 @@
         ${other ? `<span class="fl-up">▲ ${other} nicht enthalten</span>` : ''}
         ${h.equiv.size ? `<span class="fl-eq" title="Diese Commits ändern keine Dateien gegenüber Commits, die schon in ${esc(h.name)} stecken – z.B. der Merge-Commit eines GitHub-PRs">≡ ${equivLabel(h)} · inhaltlich enthalten</span>` : ''}
         <span class="fl-down">▼ Ende von <b>${esc(h.name)}</b> · ${esc(dtf.format(h.time))} (${esc(relTime(h.time))})</span>
-        <button class="focus-close" title="Fokus aufheben (Esc)">✕</button></span>`;
+        <button class="focus-close" title="Fokus aufheben (Esc)">${I('x')}</button></span>`;
     el.querySelector('.focus-close').addEventListener('click', (e) => {
       e.stopPropagation();
       clearHighlight();
@@ -675,7 +688,7 @@
   function layoutViewport() {
     const n = state.data?.commits.length || 0;
     const gw = graphWidth();
-    els.spacer.style.height = `${n * ROW_H + 8}px`;
+    els.spacer.style.height = `${n * ROW_H + 8 + TOP_PAD}px`;
     els.svg.setAttribute('width', gw);
     els.svg.setAttribute('height', n * ROW_H);
     els.svg.style.clipPath = `inset(0 0 0 0)`;
@@ -795,7 +808,7 @@
         if (x.type === 'head') return x.detached ? '<span class="ref head" title="HEAD (detached)">HEAD</span>' : '';
         if (x.type === 'local') return `<span class="ref local${x.current ? ' current' : ''}" data-focus="${esc(x.name)}" style="background:${customColor(x.name) || color}" title="${x.current ? 'Aktueller Branch: ' : 'Branch: '}${esc(x.name)} – Klick: Branch fokussieren">${x.current ? '⎇ ' : ''}${esc(x.name)}</span>`;
         if (x.type === 'remote') return `<span class="ref remote" data-focus="${esc(x.name)}" style="color:${customColor(x.name) || color};border-color:${customColor(x.name) || color}" title="Remote-Branch ${esc(x.name)} – Klick: Branch fokussieren">☁ ${esc(x.name)}</span>`;
-        if (x.type === 'tag') return `<span class="ref tag" title="Tag">🏷 ${esc(x.name)}</span>`;
+        if (x.type === 'tag') return `<span class="ref tag" title="Tag">${I('tag')}${esc(x.name)}</span>`;
         return '';
       })
       .join('');
@@ -837,7 +850,7 @@
     if (!d || i < 0 || i >= d.commits.length) return;
     state.selected = i;
     const vp = els.viewport;
-    const y = i * ROW_H;
+    const y = i * ROW_H + TOP_PAD;
     if (center) vp.scrollTop = Math.max(0, y - vp.clientHeight / 2 + ROW_H / 2);
     else if (y < vp.scrollTop) vp.scrollTop = y;
     else if (y + ROW_H > vp.scrollTop + vp.clientHeight) vp.scrollTop = y + ROW_H - vp.clientHeight;
@@ -912,7 +925,7 @@
   // Branch-Aktionen (PR, Farbe, Löschen) sitzen in der Seitenleiste; hier nur „Branch ab diesem Commit“
   function ownerActions() {
     return `<div class="d-actions">
-      <button class="btn small" data-act="new-branch" title="Neuen Branch ab diesem Commit erstellen">＋ Branch von hier</button>
+      <button class="btn small" data-act="new-branch" title="Neuen Branch ab diesem Commit erstellen">${I('branch')}Branch von hier erstellen</button>
     </div>`;
   }
 
@@ -936,7 +949,7 @@
     const parents = c.parents
       .map((p, i) => `<a class="link mono" data-hash="${esc(p)}">${short(p)}</a>${c.parents.length > 1 ? ` <span class="muted">(${i === 0 ? 'Ziel' : 'Quelle'})</span>` : ''}`)
       .join(', ') || '<span class="muted">– (Root-Commit)</span>';
-    const refs = c.refs.filter((r) => r.name).map((r) => (r.type === 'tag' ? `<span class="d-chip">🏷 ${esc(r.name)}</span>` : branchChip(r.name))).join('');
+    const refs = c.refs.filter((r) => r.name).map((r) => (r.type === 'tag' ? `<span class="d-chip">${I('tag')}${esc(r.name)}</span>` : branchChip(r.name))).join('');
     // Abzweig-Infos: Branches, die hier abzweigen, und woher die Branches auf diesem Commit kommen
     const forkLines = [];
     for (const n of forksAt(c.hash)) {
@@ -1322,6 +1335,7 @@
     getRepo: () => state.repo,
     reload: () => loadGraph({ silent: true }),
     getData: () => state.data,
+    getDeleted: () => state.deleted,
     getForks: () => state.forks,
     getSelectedCommit: () => state.data?.commits[state.selected] || null,
     branchColor: (name) => branchColor(name),

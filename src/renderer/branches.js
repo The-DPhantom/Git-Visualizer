@@ -78,18 +78,18 @@
   function menu(b, rect) {
     const isCurrent = !b.remote && b.name === head();
     const items = [
-      { act: 'checkout', label: '⎇ Auschecken', hide: b.remote || isCurrent },
-      { act: 'new', label: '＋ Neuen Branch von hier…' },
-      { act: 'pr', label: '⇄ Pull Request erstellen…' },
-      { act: 'color', label: '🎨 Farbe ändern…' },
-      { act: 'hide', label: '🙈 Ausblenden', disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht ausgeblendet werden' : 'Lokal und Remote im Graph und in der Liste ausblenden' },
-      { act: 'reset-color', label: '↺ Standardfarbe', hide: !window.AppSettings.branchColors[repo()]?.[App().colorKey(b.name)] },
+      { act: 'checkout', icon: 'checkout', label: 'Auschecken', hide: b.remote || isCurrent },
+      { act: 'new', icon: 'plus', label: 'Neuen Branch von hier…' },
+      { act: 'pr', icon: 'pr', label: 'Pull Request erstellen…' },
+      { act: 'color', icon: 'palette', label: 'Farbe ändern…' },
+      { act: 'hide', icon: 'eyeOff', label: 'Ausblenden', disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht ausgeblendet werden' : 'Lokal und Remote im Graph und in der Liste ausblenden' },
+      { act: 'reset-color', icon: 'reset', label: 'Standardfarbe', hide: !window.AppSettings.branchColors[repo()]?.[App().colorKey(b.name)] },
       { sep: true },
-      { act: 'delete', label: b.remote ? '🗑 Remote-Branch löschen…' : '🗑 Branch löschen…', danger: true, disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht gelöscht werden' : '' },
+      { act: 'delete', icon: 'trash', label: b.remote ? 'Remote-Branch löschen…' : 'Branch löschen…', danger: true, disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht gelöscht werden' : '' },
     ].filter((x) => !x.hide);
     menuEl.innerHTML = `<div class="ctx-title" style="--bc:${App().branchColor(b.name)}">${esc(b.name)}</div>` + items.map((x) => (x.sep
       ? '<div class="ctx-sep"></div>'
-      : `<button data-act="${x.act}" class="${x.danger ? 'danger' : ''}"${x.disabled ? ' disabled' : ''} title="${esc(x.title || '')}">${x.label}</button>`)).join('');
+      : `<button data-act="${x.act}" class="${x.danger ? 'danger' : ''}"${x.disabled ? ' disabled' : ''} title="${esc(x.title || '')}">${window.Icons.icon(x.icon)}${x.label}</button>`)).join('');
     menuEl.classList.remove('hidden');
     const w = menuEl.offsetWidth, h = menuEl.offsetHeight;
     menuEl.style.left = `${Math.min(rect.left, window.innerWidth - w - 8)}px`;
@@ -98,7 +98,7 @@
     on('checkout', () => checkout(b));
     on('new', () => create({ start: b.name, startLabel: b.name }));
     on('pr', () => pullRequest(b));
-    on('color', () => pickColor(b));
+    on('color', () => pickColor(b, rect));
     on('reset-color', () => App().setBranchColor(b.name, null));
     on('hide', () => App().setBranchHidden(b.name, true));
     on('delete', () => remove(b));
@@ -252,16 +252,81 @@
     });
   }
 
-  function pickColor(b) {
+  // ---------- Farbauswahl mit Bestätigen ----------
+  const SWATCHES = ['#4f9dff', '#2dd4d4', '#3ecf8e', '#9bd34c', '#f2c94c', '#f2994a', '#ff6b6b', '#e15aa5', '#b48cff', '#7c83ff', '#c9a27e', '#8b93a7'];
+  const pop = document.createElement('div');
+  pop.className = 'color-pop hidden';
+  document.body.appendChild(pop);
+  const closePop = () => pop.classList.add('hidden');
+  document.addEventListener('mousedown', (e) => {
+    if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !e.target.closest('[data-color-anchor]')) closePop();
+  });
+
+  /**
+   * Kleiner Farbdialog: Vorschläge, freie Farbe, Hex-Feld, Vorschau.
+   * Übernommen wird erst mit „Übernehmen“ (onApply(color) bzw. onApply(null) für Standard).
+   */
+  function colorPopover({ title, color, rect, hasCustom, onApply }) {
+    const I = window.Icons.icon;
+    let cur = color;
+    pop.innerHTML = `
+      <div class="cp-title">${esc(title)}</div>
+      <div class="cp-preview"><span class="cp-old" style="background:${color}" title="Bisher"></span><span class="cp-new" title="Neu"></span><input class="input cp-hex" maxlength="7" spellcheck="false" /></div>
+      <div class="cp-swatches">${SWATCHES.map((c) => `<button class="cp-sw" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}
+        <label class="cp-sw cp-custom" title="Eigene Farbe wählen">${I('palette')}<input type="color" /></label></div>
+      <div class="cp-actions">
+        ${hasCustom ? `<button class="btn small" data-act="reset" title="Automatische Farbe verwenden">${I('reset')}Standard</button>` : '<span></span>'}
+        <span class="cp-right"><button class="btn small" data-act="cancel">Abbrechen</button>
+        <button class="btn small primary" data-act="ok">${I('check')}Übernehmen</button></span>
+      </div>`;
+    const hex = pop.querySelector('.cp-hex');
+    const picker = pop.querySelector('input[type=color]');
+    const set = (c, from) => {
+      if (!/^#[0-9a-f]{6}$/i.test(c)) return;
+      cur = c.toLowerCase();
+      pop.querySelector('.cp-new').style.background = cur;
+      if (from !== 'hex') hex.value = cur;
+      if (from !== 'picker') picker.value = cur;
+      pop.querySelectorAll('.cp-sw[data-c]').forEach((s) => s.classList.toggle('active', s.dataset.c === cur));
+      pop.querySelector('[data-act=ok]').disabled = cur === color.toLowerCase() && hasCustom;
+    };
+    set(color);
+    pop.querySelectorAll('.cp-sw[data-c]').forEach((s) => s.addEventListener('click', () => set(s.dataset.c)));
+    picker.addEventListener('input', () => set(picker.value, 'picker'));
+    hex.addEventListener('input', () => set(hex.value.startsWith('#') ? hex.value : '#' + hex.value, 'hex'));
+    const done = (v) => { closePop(); onApply(v); };
+    pop.querySelector('[data-act=ok]').addEventListener('click', () => done(cur));
+    pop.querySelector('[data-act=cancel]').addEventListener('click', closePop);
+    pop.querySelector('[data-act=reset]')?.addEventListener('click', () => done(null));
+    pop.onkeydown = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); closePop(); }
+      if (e.key === 'Enter') done(cur);
+    };
+    pop.classList.remove('hidden');
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    const r = rect || { left: window.innerWidth / 2 - w / 2, bottom: window.innerHeight / 2 - h / 2 };
+    pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    pop.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
+    hex.focus();
+    hex.select();
+  }
+
+  function rgbToHex(rgb) {
+    const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(rgb);
+    return m ? '#' + m.slice(1, 4).map((x) => Number(x).toString(16).padStart(2, '0')).join('') : '#8b93a7';
+  }
+
+  /** Farbe eines Branches (auch gelöschter) ändern. */
+  function pickColor(b, rect) {
     if (!b) return;
-    const input = document.createElement('input');
-    input.type = 'color';
-    input.value = App().branchColor(b.name);
-    input.style.cssText = 'position:fixed;left:-100px;top:0;opacity:0';
-    document.body.appendChild(input);
-    input.addEventListener('change', () => App().setBranchColor(b.name, input.value));
-    input.addEventListener('blur', () => setTimeout(() => input.remove(), 500));
-    input.click();
+    const key = b.deleted ? b.name : App().colorKey(b.name);
+    colorPopover({
+      title: `Farbe für ${key}`,
+      color: App().branchColor(b.name),
+      rect,
+      hasCustom: !!window.AppSettings.branchColors[repo()]?.[key],
+      onApply: (c) => App().setBranchColor(b.name, c),
+    });
   }
 
   // ---------- Einstellungen ----------
@@ -275,12 +340,13 @@
       const k = App().plainName(b);
       if (!keys.has(k) || !b.remote) keys.set(k, b);
     }
+    for (const d of App().getDeleted?.().values() || []) if (!keys.has(d.name)) keys.set(d.name, d);
     for (const k of Object.keys(custom)) if (!keys.has(k)) keys.set(k, null);
     const rows = [...keys.entries()].sort((a, b) => a[0].localeCompare(b[0], 'de')).map(([k, b]) => {
       const color = custom[k] || (b ? App().branchColor(b.name) : '#8b93a7');
       return `<div class="s-color-row">
-        <label class="s-swatch" style="background:${color}"><input type="color" data-key="${esc(k)}" value="${esc(color)}" /></label>
-        <span class="s-name">${esc(k)}${b ? '' : ' <span class="badge gone">nicht vorhanden</span>'}</span>
+        <button class="s-swatch" style="background:${color}" data-key="${esc(k)}" data-color-anchor title="Farbe ändern"></button>
+        <span class="s-name${b?.deleted ? ' s-deleted' : ''}">${esc(k)}${b?.deleted ? ' <span class="badge gone">gelöscht</span>' : b ? '' : ' <span class="badge gone">nicht vorhanden</span>'}</span>
         ${custom[k] ? `<button class="link-btn" data-reset="${esc(k)}">Standard</button>` : '<span class="muted small">automatisch</span>'}
       </div>`;
     }).join('');
@@ -305,7 +371,7 @@
       ${r ? `<div class="s-section">
         <div class="d-section-title">Ausgeblendete Branches</div>
         ${(data?.hiddenKeys || []).length
-          ? `<div class="s-colors">${data.hiddenKeys.map((k) => `<div class="s-color-row"><span class="s-name">🙈 ${esc(k)}</span><button class="link-btn" data-unhide="${esc(k)}">Einblenden</button></div>`).join('')}</div>
+          ? `<div class="s-colors">${data.hiddenKeys.map((k) => `<div class="s-color-row"><span class="s-name">${window.Icons.icon('eyeOff')}${esc(k)}</span><button class="link-btn" data-unhide="${esc(k)}">Einblenden</button></div>`).join('')}</div>
              <button class="btn small" id="s-unhide-all">Alle einblenden</button>`
           : '<p class="muted small">Keine. Ausblenden geht über die Aktionen am Branch in der Seitenleiste.</p>'}
       </div>` : ''}
@@ -315,9 +381,15 @@
       window.AppSettings.language = await window.api.setLanguage(e.target.value);
       App().toast(window.AppSettings.language === 'en' ? 'KI antwortet jetzt auf Englisch (STE100)' : 'KI antwortet jetzt auf Deutsch');
     });
-    modal.querySelectorAll('input[type=color][data-key]').forEach((inp) => inp.addEventListener('change', async () => {
-      await App().setBranchColor(inp.dataset.key, inp.value);
-      openSettings();
+    modal.querySelectorAll('.s-swatch[data-key]').forEach((sw) => sw.addEventListener('click', () => {
+      const k = sw.dataset.key;
+      colorPopover({
+        title: `Farbe für ${k}`,
+        color: custom[k] || sw.style.backgroundColor && rgbToHex(sw.style.backgroundColor),
+        rect: sw.getBoundingClientRect(),
+        hasCustom: !!custom[k],
+        onApply: async (c) => { await App().setBranchColor(k, c); openSettings(); },
+      });
     }));
     modal.querySelectorAll('[data-reset]').forEach((btn) => btn.addEventListener('click', async () => {
       await App().setBranchColor(btn.dataset.reset, null);
@@ -346,5 +418,5 @@
     pullRequest(b || null);
   });
 
-  window.Branches = { menu, create, remove, pullRequest, pickColor, openSettings, checkout };
+  window.Branches = { menu, create, remove, pullRequest, pickColor, colorPopover, openSettings, checkout };
 })();
