@@ -94,12 +94,48 @@
    * Gelöschte Branches (Name aus Merge-Nachrichten): je Name die neueste Spitze,
    * PR-Nummer, Merge-Commit und Anzahl der Commits, die nur ihm gehören.
    */
-  function collectDeleted(data, ghosts, owner, live) {
+  /**
+   * Über die App gelöschte Branches (gemerkt mit letztem Stand): ihre noch freie
+   * First-Parent-Kette zuordnen und die Spitze als gelöschten Branch markieren.
+   * Rückgabe: Map Name -> Eintrag { name, hash, remote, at } (neuester je Name)
+   */
+  function addLoggedDeleted(data, owner, ghosts, live) {
+    const liveNames = new Set(live.map((b) => plainName(b)));
+    const byHash = new Map(data.commits.map((c) => [c.hash, c]));
+    const res = new Map();
+    for (const d of data.deletedLog || []) {
+      if (liveNames.has(d.name) || !byHash.has(d.hash)) continue;
+      const prev = res.get(d.name);
+      if (!prev || d.at > prev.at) res.set(d.name, d);
+    }
+    for (const d of res.values()) {
+      const meta = { name: d.name, deleted: true, pr: null, merge: null, logged: d };
+      let cur = byHash.get(d.hash);
+      while (cur && !owner.has(cur.hash)) {
+        owner.set(cur.hash, meta);
+        cur = byHash.get(cur.parents[0]);
+      }
+      if (!ghosts.has(d.hash)) ghosts.set(d.hash, meta);
+    }
+    return res;
+  }
+
+  function collectDeleted(data, ghosts, owner, live, logged = new Map()) {
     const liveNames = new Set(live.map((b) => plainName(b)));
     const res = new Map();
+    // Über die App gelöscht: Spitze ist der gemerkte Stand
+    for (const d of logged.values()) {
+      const c = state.allByHash.get(d.hash);
+      res.set(d.name, { name: d.name, hash: d.hash, pr: null, merge: null, remote: false, deleted: true, date: c?.time || d.at, commits: 0, logged: d });
+    }
     for (const c of data.commits) { // neueste zuerst
       const g = ghosts.get(c.hash);
-      if (!g?.name || liveNames.has(g.name) || res.has(g.name)) continue;
+      if (!g?.name || liveNames.has(g.name)) continue;
+      const known = res.get(g.name);
+      if (known) { // über die App gelöscht: PR-Angaben ergänzen
+        if (known.logged && !known.merge && g.merge) Object.assign(known, { pr: g.pr, merge: g.merge });
+        continue;
+      }
       res.set(g.name, { name: g.name, hash: c.hash, pr: g.pr, merge: g.merge, remote: false, deleted: true, date: c.time, commits: 0 });
     }
     // Gelöschte Ziel-Branches (nur aus „Merge … into X“ bekannt)
@@ -271,10 +307,11 @@
       }
       // Zugehörigkeit zu Branches, auch gelöschten (Name aus der Merge-Nachricht)
       const { owner, ghosts } = inferBranches(data.commits, shownBranches, data.head);
+      const logged = addLoggedDeleted(data, owner, ghosts, shownBranches);
       state.owner = owner;
       state.ghosts = ghosts;
       state.allByHash = new Map(data.commits.map((c) => [c.hash, c]));
-      state.deleted = collectDeleted(data, ghosts, owner, shownBranches);
+      state.deleted = collectDeleted(data, ghosts, owner, shownBranches, logged);
       data.commits = dropHiddenDeleted(data.commits, owner);
       state.customColors = window.AppSettings.branchColors[repo] || {};
       if (els.simplify.checked) data.commits = simplifyCommits(data.commits, new Set([...forkPoints.keys(), ...ghosts.keys()]));
@@ -377,7 +414,7 @@
     const h = document.createElement('div');
     h.className = 'branch-group deleted-group';
     h.innerHTML = `<span>${open ? '▾' : '▸'} ⌀ Gelöscht (${list.length})${shownCount ? ` · ${shownCount} eingeblendet` : ''}</span>`;
-    h.title = 'Branches, die es nicht mehr gibt – erkannt aus Merge-Nachrichten. Standardmäßig ausgeblendet.';
+    h.title = 'Branches, die es nicht mehr gibt – über die App gelöscht oder aus Merge-Nachrichten erkannt. Standardmäßig ausgeblendet.';
     h.addEventListener('click', () => {
       localStorage.setItem('deletedOpen', open ? '' : '1');
       renderBranches();
@@ -400,13 +437,34 @@
       const div = document.createElement('div');
       div.className = 'branch-item deleted-item' + (shown ? ' shown' : '') + (state.highlight?.name === d.name ? ' highlighted' : '');
       div.style.setProperty('--bc', color);
-      div.title = `Gelöschter Branch „${d.name}“\n${d.pr ? `Über PR #${d.pr}` : 'Per Merge'} eingeflossen (${short(d.merge)})\nLetzter Commit: ${dtf.format(d.date)}${shown ? '\n\nKlick: Branch fokussieren' : '\n\nAusgeblendet – „Einblenden“ zeigt ihn im Graph'}`;
+      const lg = d.logged;
+      const where = lg ? (lg.remote ? `auf ${lg.remote}` : 'lokal') : '';
+      div.title = `Gelöschter Branch „${d.name}“\n${lg ? `Über die App gelöscht (${where}) am ${dtf.format(lg.at)} · letzter Stand ${short(d.hash)}` : d.merge ? `${d.pr ? `Über PR #${d.pr}` : 'Per Merge'} eingeflossen (${short(d.merge)})` : 'Ziel früherer Merges'}\nLetzter Commit: ${dtf.format(d.date)}${shown ? '\n\nKlick: Branch fokussieren' : '\n\nAusgeblendet – „Einblenden“ zeigt ihn im Graph'}`;
       div.innerHTML = `<button class="dot ghost-dot" data-color-anchor title="Farbe von „${esc(d.name)}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(d.name)}">${breakable(d.name)}</div><div class="bmeta"><span class="badge gone">gelöscht</span></div>
-        <div class="bfork">${d.merge ? `${d.pr ? `PR #${esc(d.pr)}` : 'gemergt'} in <span class="link mono" data-jump="${esc(d.merge)}">${short(d.merge)}</span>` : 'Ziel früherer Merges'} · ${d.commits} Commit${d.commits === 1 ? '' : 's'} · ${esc(relTime(d.date))}</div>
+        <div class="bfork">${lg
+          ? `gelöscht ${esc(relTime(lg.at))} (${esc(where)}) · Stand <span class="link mono" data-jump="${esc(d.hash)}">${short(d.hash)}</span>${d.pr ? ` · PR #${esc(d.pr)}` : ''} · ${d.commits ? `${d.commits} Commit${d.commits === 1 ? '' : 's'} nur hier` : 'Commits stecken noch in anderen Branches'}`
+          : `${d.merge ? `${d.pr ? `PR #${esc(d.pr)}` : 'gemergt'} in <span class="link mono" data-jump="${esc(d.merge)}">${short(d.merge)}</span>` : 'Ziel früherer Merges'} · ${d.commits ? `${d.commits} Commit${d.commits === 1 ? '' : 's'}` : 'Commits stecken noch in anderen Branches'} · ${esc(relTime(d.date))}`}</div>
         <div class="b-actions">
           <button class="btn small" data-toggle title="${shown ? 'Wieder ausblenden' : 'Im Graph anzeigen'}">${shown ? `${I('eyeOff')}Ausblenden` : `${I('eye')}Einblenden`}</button>
           <button class="btn small" data-color title="Farbe ändern">${I('palette')}Farbe</button>
+          ${lg ? `<button class="btn small" data-restore title="Branch „${esc(d.name)}“ ${lg.remote ? `auf ${esc(lg.remote)}` : 'lokal'} am Stand ${short(d.hash)} wieder anlegen">${I('reset')}Wiederherstellen</button>
+          <button class="btn small" data-forget title="Aus der Liste „Gelöscht“ entfernen">${I('x')}Vergessen</button>` : ''}
         </div></div>`;
+      div.querySelector('[data-restore]')?.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+          await window.api.restoreBranch(state.repo, { name: d.name, hash: d.hash, remote: lg.remote });
+          toast(`„${d.name}“ ist wiederhergestellt${lg.remote ? ` (auf ${lg.remote})` : ''}.`);
+          await loadGraph({ silent: true });
+        } catch (err) {
+          toast(cleanErr(err), true);
+        }
+      });
+      div.querySelector('[data-forget]')?.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await window.api.forgetDeleted(state.repo, { name: d.name, remote: lg.remote });
+        await loadGraph({ silent: true });
+      });
       const openColor = (e) => {
         e.stopPropagation();
         window.Branches?.pickColor(d, e.currentTarget.getBoundingClientRect());
@@ -415,7 +473,7 @@
       div.querySelector('[data-color]').addEventListener('click', openColor);
       div.querySelector('[data-jump]')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        jumpToCommit(d.merge);
+        jumpToCommit(e.currentTarget.dataset.jump);
       });
       div.querySelector('[data-toggle]').addEventListener('click', (e) => {
         e.stopPropagation();
@@ -947,7 +1005,7 @@
     const g = state.ghosts.get(c.hash);
     // Gelöschte Branches nur zeigen, wenn eingeblendet (standardmäßig ausgeblendet)
     const ghost = g && deletedShown(g.name)
-      ? `<span class="ref ghost" data-deleted="${esc(g.name)}" style="color:${color};border-color:${color}" title="Gelöschter Branch „${esc(g.name)}“ – ${g.pr ? `über PR #${esc(g.pr)}` : 'per Merge'} (${short(g.merge)}) eingeflossen. Der Name stammt aus der Merge-Nachricht. Klick: Branch fokussieren">⌀ ${esc(g.name)} <span class="ghost-tag">gelöscht</span></span>`
+      ? `<span class="ref ghost" data-deleted="${esc(g.name)}" style="color:${color};border-color:${color}" title="Gelöschter Branch „${esc(g.name)}“ – ${g.logged ? `über die App gelöscht (${g.logged.remote ? `auf ${esc(g.logged.remote)}` : 'lokal'}), dies war sein letzter Stand` : `${g.pr ? `über PR #${esc(g.pr)}` : 'per Merge'} (${short(g.merge)}) eingeflossen. Der Name stammt aus der Merge-Nachricht`}. Klick: Branch fokussieren">⌀ ${esc(g.name)} <span class="ghost-tag">gelöscht</span></span>`
       : '';
     const hidden = c.hidden ? `<span class="hidden-count" title="${c.hidden} Commit(s) dazwischen ausgeblendet">⋯ ${c.hidden}</span>` : '';
     const empty = c.emptyOf

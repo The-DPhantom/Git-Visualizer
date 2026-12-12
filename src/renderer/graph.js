@@ -340,8 +340,13 @@
       if (!info) continue;
       if (info.into && !owner.has(c.hash)) claim(c.hash, { name: info.into, deleted: true });
       const p2 = c.parents[1];
-      if (!byHash.has(p2) || owner.has(p2)) continue;
+      if (!byHash.has(p2)) continue;
       const meta = { name: info.from, deleted: true, pr: info.pr || null, merge: c.hash };
+      if (owner.has(p2)) {
+        // Commits stecken noch in einem anderen Branch: Name trotzdem als gelöscht merken
+        if (!ghosts.has(p2) && !owner.get(p2).deleted) ghosts.set(p2, { ...meta, contained: true });
+        continue;
+      }
       claim(p2, meta);
       ghosts.set(p2, meta);
     }

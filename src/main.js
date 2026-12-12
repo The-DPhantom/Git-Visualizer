@@ -15,7 +15,7 @@ function settingsFile() {
 }
 
 // Jedes Mal neue Objekte, damit Standardwerte nie zwischen Aufrufen geteilt werden
-const defaultSettings = () => ({ repos: [], lastRepo: null, language: 'de', branchColors: {}, hiddenBranches: {}, shownDeleted: {}, prWatch: {} });
+const defaultSettings = () => ({ repos: [], lastRepo: null, language: 'de', branchColors: {}, hiddenBranches: {}, shownDeleted: {}, prWatch: {}, deletedLog: {} });
 
 function readJson(file) {
   try {
@@ -36,6 +36,7 @@ function loadSettings() {
   if (!s.hiddenBranches || typeof s.hiddenBranches !== 'object') s.hiddenBranches = {};
   if (!s.shownDeleted || typeof s.shownDeleted !== 'object') s.shownDeleted = {};
   if (!s.prWatch || typeof s.prWatch !== 'object') s.prWatch = {};
+  if (!s.deletedLog || typeof s.deletedLog !== 'object') s.deletedLog = {};
   return s;
 }
 
@@ -301,6 +302,14 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
   } else {
     args.push('--all');
   }
+  // Über die App gelöschte Branches: ihren letzten Stand mitlesen, solange git ihn noch hat
+  const deletedLog = [];
+  for (const d of loadSettings().deletedLog[repo] || []) {
+    const ok = await git(repo, ['cat-file', '-e', `${d.hash}^{commit}`]).then(() => true, () => false);
+    if (!ok) continue;
+    deletedLog.push(d);
+    args.push(d.hash);
+  }
 
   let raw;
   try {
@@ -354,7 +363,7 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
     }
   }
 
-  return { repo, name: path.basename(repo), commits, branches, head, dirty: status, limit, truncated: commits.length >= limit, hiddenKeys };
+  return { repo, name: path.basename(repo), commits, branches, head, dirty: status, limit, truncated: commits.length >= limit, hiddenKeys, deletedLog };
 });
 
 ipcMain.handle('repo:commit', async (_e, repo, hash) => {
@@ -512,15 +521,58 @@ ipcMain.handle('branch:create', async (_e, repo, { name, start, checkout, push }
   return done;
 });
 
+/** Gelöschten Branch merken (Name ohne Remote, letzter Stand), damit er unter „Gelöscht“ bleibt. */
+function logDeleted(repo, { name, hash, remote }) {
+  if (!name || !/^[0-9a-f]{40}$/.test(hash || '')) return;
+  const s = loadSettings();
+  const list = (s.deletedLog[repo] || []).filter((d) => !(d.name === name && d.remote === (remote || null)));
+  list.push({ name, hash, remote: remote || null, at: Date.now() });
+  s.deletedLog[repo] = list.slice(-200);
+  saveSettings(s);
+}
+
+const refHash = (repo, ref) => git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then((h) => h.trim(), () => '');
+
+/** Gelöschten Branch am gemerkten Stand wiederherstellen (lokal oder auf dem Remote). */
+ipcMain.handle('branch:restore', async (_e, repo, { name, hash, remote } = {}) => {
+  name = String(name || '');
+  if (!name || name.startsWith('-') || !/^[0-9a-f]{40}$/.test(hash || '')) throw new Error('Ungültige Angaben.');
+  await checkBranchName(repo, name);
+  if (remote) {
+    if (!(await remotesOf(repo)).includes(remote)) throw new Error(`Remote „${remote}“ gibt es nicht.`);
+    await git(repo, ['push', remote, `${hash}:refs/heads/${name}`], { timeout: 180000 });
+    await git(repo, ['fetch', remote, name], { timeout: 180000 }).catch(() => {});
+  } else {
+    await git(repo, ['branch', name, hash]);
+  }
+  const s = loadSettings();
+  s.deletedLog[repo] = (s.deletedLog[repo] || []).filter((d) => !(d.name === name && d.remote === (remote || null)));
+  if (!s.deletedLog[repo].length) delete s.deletedLog[repo];
+  saveSettings(s);
+  return true;
+});
+
+/** Gemerkten gelöschten Branch endgültig vergessen. */
+ipcMain.handle('branch:forgetDeleted', (_e, repo, { name, remote } = {}) => {
+  const s = loadSettings();
+  s.deletedLog[repo] = (s.deletedLog[repo] || []).filter((d) => !(d.name === name && d.remote === (remote || null)));
+  if (!s.deletedLog[repo].length) delete s.deletedLog[repo];
+  saveSettings(s);
+  return true;
+});
+
 ipcMain.handle('branch:delete', async (_e, repo, { name, remote, force } = {}) => {
   name = String(name || '');
   if (!name || name.startsWith('-')) throw new Error('Ungültiger Branchname.');
   if (remote) {
     const parts = await splitRemoteBranch(repo, name);
     if (!parts) throw new Error(`„${name}“ ist kein Remote-Branch.`);
+    const hash = await refHash(repo, `refs/remotes/${name}`);
     await git(repo, ['push', parts.remote, '--delete', parts.branch], { timeout: 180000 });
+    logDeleted(repo, { name: parts.branch, hash, remote: parts.remote });
     return { deleted: name };
   }
+  const localHash = await refHash(repo, `refs/heads/${name}`);
   const head = (await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')).trim();
   if (head === name) throw new Error(`„${name}“ ist gerade ausgecheckt und kann nicht gelöscht werden. Wechsle vorher auf einen anderen Branch.`);
   try {
@@ -532,6 +584,7 @@ ipcMain.handle('branch:delete', async (_e, repo, { name, remote, force } = {}) =
     }
     throw err;
   }
+  logDeleted(repo, { name, hash: localHash, remote: null });
   return { deleted: name };
 });
 
@@ -605,8 +658,10 @@ async function checkPrWatch(repo) {
     if (info.state !== 'MERGED') { done.push({ pr: info.number, branch: w.branch, closed: true }); continue; }
     const res = { pr: info.number, branch: w.branch, remoteDeleted: false, localDeleted: false, errors: [] };
     try {
+      const remoteHash = (await refHash(repo, `refs/remotes/${w.remote}/${w.branch}`)) || info.headRefOid;
       await git(repo, ['push', w.remote, '--delete', w.branch], { timeout: 180000 });
       res.remoteDeleted = true;
+      logDeleted(repo, { name: w.branch, hash: remoteHash, remote: w.remote });
     } catch (err) {
       if (/remote ref does not exist|unable to delete/i.test(err.message)) res.remoteDeleted = true; // schon weg
       else res.errors.push(err.message);
@@ -617,7 +672,10 @@ async function checkPrWatch(repo) {
       const localHash = exists ? (await git(repo, ['rev-parse', `refs/heads/${w.local}`]).catch(() => '')).trim() : '';
       if (exists && head !== w.local && localHash === info.headRefOid) {
         // Steht genau auf dem gemergten PR-Stand: -D ist sicher (auch bei Squash-/Rebase-Merges)
-        await git(repo, ['branch', '-D', w.local]).then(() => { res.localDeleted = true; }, (err) => res.errors.push(err.message));
+        await git(repo, ['branch', '-D', w.local]).then(() => {
+          res.localDeleted = true;
+          logDeleted(repo, { name: w.local, hash: localHash, remote: null });
+        }, (err) => res.errors.push(err.message));
       } else if (exists && head !== w.local) {
         res.errors.push(`Lokaler Branch „${w.local}“ hat Commits, die nicht im PR sind, und bleibt bestehen.`);
       } else if (exists) {
