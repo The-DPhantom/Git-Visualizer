@@ -9,7 +9,7 @@
   const MAX_LANES = 40;
   const OVERSCAN = 15;
   const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
-  const { computeLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
+  const { parseMergeSubject, computeLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -450,6 +450,28 @@
     return el;
   }
 
+  /**
+   * Abzweig-Markierung: Linie oberhalb des Commits, an dem ein Branch aus einem
+   * anderen entsteht – vom Knoten nach rechts, mit Label „X entsteht hier aus Y“.
+   */
+  function forkMarkerEl(i, gw) {
+    const c = state.data.commits[i];
+    const names = forksAt(c.hash);
+    if (!names.length) return null;
+    const x = Math.min(xOf(state.layout.rows[i].col), gw - 4);
+    const el = document.createElement('div');
+    el.className = 'fork-mark';
+    el.style.top = `${i * ROW_H}px`;
+    el.style.setProperty('--fc', branchColor(names[0]));
+    el.style.setProperty('--fx', `${x}px`);
+    const labels = names.map((n) => {
+      const f = state.forks.get(n);
+      return `<span class="fm-label" data-focus="${esc(n)}" style="--fc:${branchColor(n)}" title="„${esc(n)}“ zweigt bei ${short(c.hash)} von „${esc(f?.from)}“ ab · ${f?.ahead} Commit(s) seitdem – Klick: Branch fokussieren">⑂ <b>${esc(n)}</b> entsteht hier aus <b>${esc(f?.from)}</b><span class="fm-n">↑ ${f?.ahead}</span></span>`;
+    });
+    el.innerHTML = `<div class="fm-line"></div><div class="fm-labels" style="max-width:calc(100% - ${gw + 24}px)">${labels.join('')}</div>`;
+    return el;
+  }
+
   // ---------- Virtualisierte Darstellung ----------
   function layoutViewport() {
     const n = state.data?.commits.length || 0;
@@ -539,6 +561,11 @@
     // --- Zeilen ---
     const frag = document.createDocumentFragment();
     for (let i = start; i < end; i++) frag.appendChild(rowEl(i, gw));
+    for (let i = start; i < end; i++) {
+      if (state.highlight?.tipRow === i) continue; // dort sitzt schon die Fokus-Linie
+      const fm = forkMarkerEl(i, gw);
+      if (fm) frag.appendChild(fm);
+    }
     const marker = focusMarkerEl();
     if (marker) frag.appendChild(marker);
     els.rows.replaceChildren(frag);
@@ -623,7 +650,7 @@
     const token = ++detailsToken;
     els.details.classList.remove('hidden');
     const parents = c.parents
-      .map((p) => `<a class="link mono" data-hash="${esc(p)}">${short(p)}</a>`)
+      .map((p, i) => `<a class="link mono" data-hash="${esc(p)}">${short(p)}</a>${c.parents.length > 1 ? ` <span class="muted">(${i === 0 ? 'Ziel' : 'Quelle'})</span>` : ''}`)
       .join(', ') || '<span class="muted">– (Root-Commit)</span>';
     const refs = c.refs.filter((r) => r.name).map((r) => `<span class="d-chip" data-branch="${esc(r.name)}">${r.type === 'tag' ? '🏷 ' : r.type === 'remote' ? '☁ ' : '⎇ '}${esc(r.name)}</span>`).join('');
     // Abzweig-Infos: Branches, die hier abzweigen, und woher die Branches auf diesem Commit kommen
@@ -649,16 +676,18 @@
         ? `<dt>Branch</dt><dd>${dot}<b>${esc(own.name)}</b> <span class="badge gone" title="Der Name stammt aus der Merge-Nachricht">gelöscht</span>${own.merge ? ` <span class="muted">· ${own.pr ? `über PR #${esc(own.pr)}` : 'gemergt'} in</span> <a class="link mono" data-hash="${esc(own.merge)}">${short(own.merge)}</a>` : ''}</dd>`
         : `<dt>Branch</dt><dd>${dot}<b>${esc(own.name)}</b></dd>`;
     }
+    const mergeHtml = c.parents.length > 1 ? mergeFlowHtml(c) : '';
     const forkHtml = forkLines.length ? `<div class="d-section-title">Abzweigungen</div>${forkLines.join('')}` : '';
 
     els.detailsBody.innerHTML = `
       <p class="d-subject">${esc(c.subject)}</p>
       <div id="d-body-slot"></div>
+      ${mergeHtml}
       <dl class="d-grid">
         <dt>Commit</dt><dd class="mono"><a class="link" id="d-copy" title="Hash kopieren">${esc(c.hash)}</a></dd>
         <dt>Autor</dt><dd>${esc(c.author)} <span class="muted">&lt;${esc(c.email)}&gt;</span></dd>
         <dt>Datum</dt><dd>${esc(dtf.format(c.time))} <span class="muted">(${esc(relTime(c.time))})</span></dd>
-        <dt>Eltern</dt><dd>${parents}${c.parents.length > 1 ? ' <span class="badge">Merge</span>' : ''}${c.emptyOf ? ` <span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)}">≡ ${c.parents.length > 1 ? 'leerer Merge' : 'leer'}</span>` : ''}</dd>
+        <dt>Eltern</dt><dd>${parents}${c.emptyOf ? ` <span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)}">≡ ${c.parents.length > 1 ? 'leerer Merge' : 'leer'}</span>` : ''}</dd>
         ${ownerHtml}
       </dl>
       ${c.emptyOf ? `<div class="d-note">≡ ${c.parents.length > 1 ? 'Dieser Merge' : 'Dieser Commit'} ändert keine Dateien: der Stand ist identisch mit <a class="link mono" data-hash="${esc(c.emptyOf)}">${short(c.emptyOf)}</a>. Branches, die ${short(c.emptyOf)} enthalten, sind inhaltlich auf demselben Stand.</div>` : ''}
@@ -706,6 +735,48 @@
     } catch (err) {
       if (token === detailsToken) $('d-stat').textContent = cleanErr(err);
     }
+  }
+
+  /**
+   * Merge-Richtung als Kasten: Quelle(n) → Ziel.
+   * Ziel = erster Elternteil (der Branch, auf dem gemergt wurde), Quelle = weitere Eltern.
+   * Namen kommen aus der Merge-Nachricht, sonst aus der Spur-Zuordnung.
+   */
+  function mergeFlowHtml(c) {
+    const info = parseMergeSubject(c.subject);
+    const ownerName = (h) => state.owner.get(h)?.name;
+    const laneColor = (h) => {
+      const r = state.rowByHash.get(h);
+      return r != null ? colorOf(state.layout.rows[r]?.color ?? 0) : '#8b93a7';
+    };
+    const brs = state.data.branches;
+    const findBranch = (n) => brs.find((b) => b.name === n) || brs.find((b) => plainName(b) === n && !b.remote) || brs.find((b) => plainName(b) === n);
+    const side = (name, hash, extra = '') => {
+      const b = name ? findBranch(name) : null;
+      const label = name || short(hash);
+      return `<div class="mf-side">
+        <span class="mf-branch" style="--c:${laneColor(hash)}"${b ? ` data-branch="${esc(b.name)}"` : ''} title="${esc(label)}">⎇ ${esc(label)}</span>
+        <span class="mf-sub"><a class="link mono" data-hash="${esc(hash)}">${short(hash)}</a>${name && !b ? ' <span class="badge gone">gelöscht</span>' : ''}${extra}</span>
+      </div>`;
+    };
+
+    const [p1, ...rest] = c.parents;
+    const into = info?.into || ownerName(c.hash) || ownerName(p1);
+    // Commits, die der Merge neu hineinbringt (nur im geladenen Bereich gezählt)
+    const base = ancestors(state.data.commits, p1);
+    const sources = rest.map((p, i) => {
+      const from = (i === 0 && info?.from) || ownerName(p);
+      let n = 0;
+      for (const h of ancestors(state.data.commits, p)) if (!base.has(h)) n++;
+      const count = ` <span class="muted">· ${n ? `${n} Commit${n === 1 ? '' : 's'}` : 'nichts Neues'}</span>`;
+      return side(from, p, count);
+    });
+    const via = info?.pr ? `PR #${esc(info.pr)}` : 'gemergt';
+    return `<div class="d-merge">
+      <div class="mf-col">${sources.join('')}</div>
+      <div class="mf-arrow"><span>${via}</span><div class="mf-line"></div></div>
+      <div class="mf-col mf-into">${side(into, p1)}</div>
+    </div>`;
   }
 
   /** Zuletzt gewähltes Vergleichsziel je Repository (lesen bzw. setzen). */

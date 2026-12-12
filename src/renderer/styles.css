@@ -209,6 +209,50 @@ button { font: inherit; color: inherit; }
 .bfork[data-jump] { cursor: pointer; }
 .bfork[data-jump]:hover { color: var(--accent); }
 .bfork b { color: #c3c8d6; font-weight: 500; }
+/* ---------- Merge-Richtung ---------- */
+.d-merge {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px;
+  background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px;
+}
+.mf-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mf-side { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; max-width: 100%; }
+.mf-into .mf-side { align-items: flex-end; }
+.mf-branch {
+  font-size: 12.5px; font-weight: 600; padding: 3px 9px; border-radius: 12px; max-width: 100%; box-sizing: border-box;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
+  color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
+}
+.mf-branch[data-branch] { cursor: pointer; }
+.mf-branch[data-branch]:hover { background: color-mix(in srgb, var(--c) 26%, transparent); }
+.mf-sub { font-size: 11px; color: var(--muted); padding: 0 4px; white-space: nowrap; }
+.mf-arrow { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); min-width: 70px; }
+.mf-line { position: relative; width: 100%; height: 2px; background: var(--muted); border-radius: 1px; }
+.mf-line::after {
+  content: ''; position: absolute; right: -2px; top: -4px;
+  border-left: 8px solid var(--muted); border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+}
+
+/* ---------- Abzweig-Markierung im Graph ---------- */
+.fork-mark { position: absolute; left: 0; right: 0; height: 0; z-index: 2; pointer-events: none; }
+.fm-line {
+  position: absolute; left: var(--fx); right: 0; top: -1px;
+  border-top: 1.5px dashed var(--fc); opacity: .75;
+}
+.fm-line::before { /* kleiner Haken am Knoten: „hier geht es ab" */
+  content: ''; position: absolute; left: -1px; top: -1px; width: 8px; height: 8px;
+  border-left: 1.5px solid var(--fc); border-top: 1.5px solid var(--fc); border-top-left-radius: 6px;
+}
+.fm-labels { position: absolute; right: 12px; top: -9px; display: flex; gap: 6px; justify-content: flex-end; }
+.fm-label {
+  pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+  height: 17px; padding: 0 7px; border-radius: 9px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--fc); background: color-mix(in srgb, var(--fc) 14%, var(--bg-2, #151821)); border: 1px solid var(--fc);
+  box-shadow: 0 1px 6px #0008;
+}
+.fm-label b { color: #e6e9f0; font-weight: 600; }
+.fm-label:hover { background: color-mix(in srgb, var(--fc) 28%, var(--bg-2, #151821)); }
+.fm-n { opacity: .8; margin-left: 2px; }
+
 .d-fork { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.5; margin-bottom: 6px; }
 .d-fork-icon { width: 14px; flex-shrink: 0; text-align: center; font-weight: 700; }
 
