@@ -14,7 +14,7 @@ function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
-const DEFAULT_SETTINGS = { repos: [], lastRepo: null, language: 'de', branchColors: {} };
+const DEFAULT_SETTINGS = { repos: [], lastRepo: null, language: 'de', branchColors: {}, hiddenBranches: {} };
 
 function loadSettings() {
   let s;
@@ -26,6 +26,7 @@ function loadSettings() {
   s = { ...DEFAULT_SETTINGS, ...s };
   if (!['de', 'en'].includes(s.language)) s.language = 'de';
   if (!s.branchColors || typeof s.branchColors !== 'object') s.branchColors = {};
+  if (!s.hiddenBranches || typeof s.hiddenBranches !== 'object') s.hiddenBranches = {};
   return s;
 }
 
@@ -193,6 +194,19 @@ ipcMain.handle('settings:setBranchColor', (_e, repo, name, color) => {
   return s.branchColors[repo] || {};
 });
 
+// Ausgeblendete Branches je Repository (Schlüssel: Branchname ohne Remote-Präfix)
+ipcMain.handle('settings:setBranchHidden', (_e, repo, name, hidden) => {
+  const s = loadSettings();
+  const set = new Set(s.hiddenBranches[repo] || []);
+  if (name == null) set.clear();
+  else if (hidden) set.add(String(name));
+  else set.delete(String(name));
+  if (set.size) s.hiddenBranches[repo] = [...set].sort();
+  else delete s.hiddenBranches[repo];
+  saveSettings(s);
+  return s.hiddenBranches[repo] || [];
+});
+
 ipcMain.handle('repos:add', async () => {
   const res = await dialog.showOpenDialog(win, {
     title: 'Git-Repository auswählen',
@@ -247,6 +261,13 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
   // Stashes erzeugen viele Seiten-Commits, die selten interessieren
   // (--exclude muss vor --all/--branches stehen)
   args.push('--exclude=refs/stash');
+  // Ausgeblendete Branches (lokal und auf allen Remotes) nicht durchlaufen
+  const hiddenKeys = loadSettings().hiddenBranches[repo] || [];
+  const remoteList = await remotesOf(repo);
+  for (const k of hiddenKeys) {
+    args.push(`--exclude=refs/heads/${k}`);
+    for (const r of remoteList) args.push(`--exclude=refs/remotes/${r}/${k}`);
+  }
   if (opts.remotes === false) {
     args.push('--branches', '--tags', 'HEAD');
   } else {
@@ -291,7 +312,21 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
     git(repo, ['status', '--porcelain']).then((s) => s.split('\n').filter(Boolean).length).catch(() => 0),
   ]);
 
-  return { repo, name: path.basename(repo), commits, branches, head, dirty: status, limit, truncated: commits.length >= limit };
+  // Ausgeblendete Branches markieren und ihre Labels aus dem Graphen nehmen
+  const hiddenSet = new Set(hiddenKeys);
+  const keyOf = (name, remote) => {
+    if (!remote) return name;
+    const r = remoteList.find((x) => name.startsWith(x + '/'));
+    return r ? name.slice(r.length + 1) : name;
+  };
+  if (hiddenSet.size) {
+    for (const b of branches) b.hidden = hiddenSet.has(keyOf(b.name, b.remote));
+    for (const c of commits) {
+      c.refs = c.refs.filter((r) => !((r.type === 'local' || r.type === 'remote') && hiddenSet.has(keyOf(r.name, r.type === 'remote'))));
+    }
+  }
+
+  return { repo, name: path.basename(repo), commits, branches, head, dirty: status, limit, truncated: commits.length >= limit, hiddenKeys };
 });
 
 ipcMain.handle('repo:commit', async (_e, repo, hash) => {

@@ -189,6 +189,9 @@
         remotes: els.remotes.checked,
       });
       if (state.repo !== repo) return; // inzwischen anderes Repo gewählt
+      // Ausgeblendete Branches separat halten – überall sonst zählen sie nicht
+      data.hiddenBranches = data.branches.filter((b) => b.hidden);
+      data.branches = data.branches.filter((b) => !b.hidden);
 
       // Abzweigpunkte auf der vollständigen Historie bestimmen
       const shownBranches = data.branches.filter((b) => els.remotes.checked || !b.remote);
@@ -291,6 +294,36 @@
     if (!local.length && !remote.length) {
       els.branchList.innerHTML = '<p class="hint">Keine Branches gefunden.</p>';
     }
+    renderHiddenGroup(q);
+  }
+
+  /** Eingeklappte Gruppe „Ausgeblendet“ mit Einblenden-Knopf je Branch. */
+  function renderHiddenGroup(q) {
+    const keys = (state.data.hiddenKeys || []).filter((k) => !q || k.toLowerCase().includes(q));
+    if (!keys.length) return;
+    const open = localStorage.getItem('hiddenOpen') === '1';
+    const h = document.createElement('div');
+    h.className = 'branch-group hidden-group';
+    h.innerHTML = `<span>${open ? '▾' : '▸'} Ausgeblendet (${keys.length})</span>`;
+    h.title = 'Ausgeblendete Branches anzeigen';
+    h.addEventListener('click', () => {
+      localStorage.setItem('hiddenOpen', open ? '' : '1');
+      renderBranches();
+    });
+    els.branchList.appendChild(h);
+    if (!open) return;
+    for (const k of keys) {
+      const refs = state.data.hiddenBranches.filter((b) => plainName(b) === k).map((b) => b.name);
+      const div = document.createElement('div');
+      div.className = 'branch-item is-hidden';
+      div.title = refs.length ? `Ausgeblendet: ${refs.join(', ')}` : `${k} (existiert nicht mehr)`;
+      div.innerHTML = `<span class="dot" style="background:#555b6b"></span><div class="bmain"><div class="btop"><span class="bname">${esc(k)}</span>${refs.length ? '' : '<span class="badge gone">weg</span>'}</div></div><button class="btn small" title="Wieder im Graph und in der Liste anzeigen">👁 Einblenden</button>`;
+      div.querySelector('button').addEventListener('click', (e) => {
+        e.stopPropagation();
+        setBranchHidden(k, false);
+      });
+      els.branchList.appendChild(div);
+    }
   }
 
   const sortBranches = (head) => (a, b) => (a.name === head ? -1 : b.name === head ? 1 : b.date - a.date);
@@ -329,6 +362,7 @@
         <button class="btn small" data-act="new" title="Neuen Branch ab ${esc(b.name)} erstellen">＋ Branch</button>
         <button class="btn small" data-act="pr" title="Pull Request für ${esc(b.name)} erstellen">⇄ PR</button>
         <button class="btn small" data-act="color" title="Farbe ändern">🎨</button>
+        <button class="btn small" data-act="hide"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht ausgeblendet werden"' : ' title="Branch (lokal und Remote) im Graph und in der Liste ausblenden"'}>🙈 Ausblenden</button>
         <button class="btn small danger" data-act="delete"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht gelöscht werden"' : ` title="${esc(b.name)} löschen"`}>🗑</button>`;
       bar.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -339,6 +373,7 @@
         if (act === 'new') B.create({ start: b.name, startLabel: b.name });
         if (act === 'pr') B.pullRequest(b);
         if (act === 'color') B.pickColor(b);
+        if (act === 'hide') setBranchHidden(b.name, true);
         if (act === 'delete') B.remove(b);
       });
       div.querySelector('.bmain').appendChild(bar);
@@ -868,7 +903,8 @@
       if (token !== detailsToken) return;
       const body = info.body.split('\n').slice(1).join('\n').trim();
       if (body) $('d-body-slot').innerHTML = `<p class="d-body">${esc(body)}</p>`;
-      const list = info.containedIn;
+      const hiddenNames = new Set((state.data.hiddenBranches || []).map((b) => b.name));
+      const list = info.containedIn.filter((n) => !hiddenNames.has(n));
       const local = list.filter((n) => !state.data.branches.find((b) => b.name === n)?.remote);
       const remote = list.filter((n) => state.data.branches.find((b) => b.name === n)?.remote);
       const cont = $('d-contains');
@@ -1157,6 +1193,20 @@
     applyColors();
   }
 
+  /** Branch (lokal + Remote-Gegenstück) aus- oder einblenden und Graph neu laden. */
+  async function setBranchHidden(name, hidden) {
+    if (!state.repo) return;
+    const key = name == null ? null : colorKey(name);
+    const isHead = state.data?.branches.some((b) => !b.remote && b.name === state.data.head && plainName(b) === key);
+    if (hidden && isHead) {
+      return toast(`„${key}“ ist ausgecheckt und kann nicht ausgeblendet werden.`, true);
+    }
+    await window.api.setBranchHidden(state.repo, key, hidden);
+    if (hidden && state.highlight && colorKey(state.highlight.name) === key) state.highlight = null;
+    toast(key == null ? 'Alle Branches eingeblendet' : hidden ? `„${key}“ ausgeblendet` : `„${key}“ wieder eingeblendet`);
+    await loadGraph({ silent: true });
+  }
+
   function applyColors() {
     state.customColors = window.AppSettings.branchColors[state.repo] || {};
     if (!state.data) return;
@@ -1178,6 +1228,7 @@
     colorKey: (name) => colorKey(name),
     plainName,
     setBranchColor,
+    setBranchHidden,
     applyColors,
     toast,
     cleanErr,

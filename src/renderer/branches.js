@@ -82,6 +82,7 @@
       { act: 'new', label: '＋ Neuen Branch von hier…' },
       { act: 'pr', label: '⇄ Pull Request erstellen…' },
       { act: 'color', label: '🎨 Farbe ändern…' },
+      { act: 'hide', label: '🙈 Ausblenden', disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht ausgeblendet werden' : 'Lokal und Remote im Graph und in der Liste ausblenden' },
       { act: 'reset-color', label: '↺ Standardfarbe', hide: !window.AppSettings.branchColors[repo()]?.[App().colorKey(b.name)] },
       { sep: true },
       { act: 'delete', label: b.remote ? '🗑 Remote-Branch löschen…' : '🗑 Branch löschen…', danger: true, disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht gelöscht werden' : '' },
@@ -99,6 +100,7 @@
     on('pr', () => pullRequest(b));
     on('color', () => pickColor(b));
     on('reset-color', () => App().setBranchColor(b.name, null));
+    on('hide', () => App().setBranchHidden(b.name, true));
     on('delete', () => remove(b));
   }
   const hideMenu = () => menuEl.classList.add('hidden');
@@ -300,6 +302,13 @@
         <div class="s-colors">${rows || '<p class="muted">Keine Branches.</p>'}</div>
         ${Object.keys(custom).length ? '<button class="btn small" id="s-reset-all">Alle Farben zurücksetzen</button>' : ''}` : '<p class="muted">Wähle ein Repository, um Branch-Farben festzulegen.</p>'}
       </div>
+      ${r ? `<div class="s-section">
+        <div class="d-section-title">Ausgeblendete Branches</div>
+        ${(data?.hiddenKeys || []).length
+          ? `<div class="s-colors">${data.hiddenKeys.map((k) => `<div class="s-color-row"><span class="s-name">🙈 ${esc(k)}</span><button class="link-btn" data-unhide="${esc(k)}">Einblenden</button></div>`).join('')}</div>
+             <button class="btn small" id="s-unhide-all">Alle einblenden</button>`
+          : '<p class="muted small">Keine. Ausblenden geht über die Aktionen am Branch in der Seitenleiste.</p>'}
+      </div>` : ''}
       <div class="m-actions"><button class="btn primary" data-close>Fertig</button></div>`, { wide: true });
 
     $('s-lang').addEventListener('change', async (e) => {
@@ -314,6 +323,14 @@
       await App().setBranchColor(btn.dataset.reset, null);
       openSettings();
     }));
+    modal.querySelectorAll('[data-unhide]').forEach((btn) => btn.addEventListener('click', async () => {
+      await App().setBranchHidden(btn.dataset.unhide, false);
+      openSettings();
+    }));
+    $('s-unhide-all')?.addEventListener('click', async () => {
+      await App().setBranchHidden(null, false);
+      openSettings();
+    });
     $('s-reset-all')?.addEventListener('click', async () => {
       window.AppSettings.branchColors[r] = await window.api.setBranchColor(r, null, null);
       App().applyColors();
