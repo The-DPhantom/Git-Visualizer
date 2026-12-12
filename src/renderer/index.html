@@ -54,6 +54,7 @@
         <div id="view-switch" class="segmented" title="Ansicht umschalten (Taste G)">
           <button data-view="list" class="active">☰ Liste</button>
           <button data-view="graph">⑂ Nur Graph</button>
+          <button data-view="diagram" title="Zoombares Diagramm: jeder Commit als Punkt, alle Abzweigungen (Taste D)">◈ Diagramm</button>
         </div>
         <label class="toggle" title="Zeigt nur Commits mit Branch/Tag sowie Abzweig- und Merge-Punkte; dazwischenliegende Commits werden ausgeblendet">
           <input type="checkbox" id="opt-simplify" />
@@ -93,6 +94,36 @@
           <div id="spacer"></div>
           <svg id="graph-svg"></svg>
           <div id="rows"></div>
+        </div>
+        <div id="diagram" class="hidden">
+          <canvas id="dg-canvas"></canvas>
+          <div class="dg-bar">
+            <button id="dg-zoom-out" class="dg-btn" title="Herauszoomen (−)">−</button>
+            <button id="dg-zoom" class="dg-btn dg-zoom" title="Auf 100 % zurücksetzen">100 %</button>
+            <button id="dg-zoom-in" class="dg-btn" title="Hineinzoomen (+)">+</button>
+            <span class="dg-sep"></span>
+            <button id="dg-fit" class="dg-btn" title="Ganzen Graphen einpassen (0)">Einpassen</button>
+            <button id="dg-fitlanes" class="dg-btn" title="Alle Abzweigungen auf die Fensterbreite einpassen, beim neuesten Commit beginnen (B)">Spuren einpassen</button>
+            <button id="dg-newest" class="dg-btn" title="Zum neuesten Commit (Pos1)">Neueste</button>
+            <span class="dg-sep"></span>
+            <div class="segmented dg-orient" title="Richtung des Graphen">
+              <button data-orient="v" title="Von oben (neu) nach unten (alt)">↓ Vertikal</button>
+              <button data-orient="h" title="Von links (alt) nach rechts (neu)">→ Horizontal</button>
+            </div>
+            <button id="dg-adjust" class="dg-btn" data-icon="settings" title="Abstände, Punktgröße und Beschriftung anpassen">Anpassen</button>
+          </div>
+          <div id="dg-panel" class="dg-panel hidden">
+            <label>Abstand Commits <input id="dg-rowGap" type="range" min="6" max="120" step="1" /><span id="dg-rowGap-v"></span></label>
+            <label>Abstand Spuren <input id="dg-laneGap" type="range" min="6" max="120" step="1" /><span id="dg-laneGap-v"></span></label>
+            <label>Punktgröße <input id="dg-dot" type="range" min="2" max="14" step="0.5" /><span id="dg-dot-v"></span></label>
+            <label class="dg-check"><input id="dg-labels" type="checkbox" /> Branch-Namen</label>
+            <label class="dg-check"><input id="dg-texts" type="checkbox" /> Commit-Texte (beim Hineinzoomen)</label>
+            <label class="dg-check"><input id="dg-minimap" type="checkbox" /> Minikarte</label>
+            <button id="dg-reset" class="btn small">Standardwerte</button>
+          </div>
+          <div class="dg-hint">Ziehen: verschieben · Mausrad: scrollen · Strg+Mausrad: zoomen · Doppelklick: hineinzoomen</div>
+          <canvas id="dg-mini" title="Übersicht – klicken oder ziehen zum Springen"></canvas>
+          <div id="dg-tip" class="dg-tip hidden"></div>
         </div>
         <div id="placeholder" class="placeholder">
           <div class="ph-inner">
@@ -167,6 +198,7 @@
   <script src="graph.js"></script>
   <script src="compare.js"></script>
   <script src="app.js"></script>
+  <script src="diagram.js"></script>
   <script src="branches.js"></script>
   <script src="chat.js"></script>
 </body>

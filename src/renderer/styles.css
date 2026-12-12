@@ -683,3 +683,34 @@ button.dot { border: 0; padding: 0; margin-top: 4px; }
 .fs-b:hover { text-decoration: underline; }
 .fs-arrow { color: var(--muted); margin: 0 2px; }
 .toast { white-space: pre-line; }
+
+/* ---------- Diagramm-Ansicht (zoombar/verschiebbar) ---------- */
+#diagram { position: absolute; inset: 0; z-index: 4; background: var(--bg); overflow: hidden;
+  background-image: radial-gradient(#ffffff0d 1px, transparent 1px); background-size: 22px 22px; }
+body.diagram-mode #diagram { display: block; }
+body.diagram-mode #graph-header, body.diagram-mode #viewport { visibility: hidden; }
+#dg-canvas { position: absolute; inset: 0; display: block; cursor: grab; touch-action: none; }
+#dg-canvas.grabbing { cursor: grabbing; }
+.dg-bar { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 4px; padding: 4px;
+  background: #151821ee; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0006; }
+.dg-btn { background: transparent; border: 1px solid transparent; color: var(--text); border-radius: 6px; padding: 4px 9px;
+  cursor: pointer; font: inherit; font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; }
+.dg-btn:hover { background: var(--bg-3); border-color: var(--line); }
+.dg-btn .ic { width: 14px; height: 14px; }
+.dg-zoom { min-width: 58px; justify-content: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+.dg-sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
+.dg-orient button { font-size: 12px; padding: 4px 9px; }
+.dg-panel { position: absolute; top: 54px; left: 10px; width: 290px; display: flex; flex-direction: column; gap: 9px; padding: 12px;
+  background: #151821f5; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0008; font-size: 12.5px; }
+.dg-panel label { display: grid; grid-template-columns: 110px 1fr 32px; align-items: center; gap: 8px; color: var(--muted); }
+.dg-panel label.dg-check { display: flex; gap: 7px; color: var(--text); cursor: pointer; }
+.dg-panel input[type=range], .dg-panel input[type=checkbox] { accent-color: var(--accent); }
+.dg-panel span { text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.dg-panel .btn { align-self: flex-start; }
+.dg-hint { position: absolute; left: 12px; bottom: 10px; font-size: 11.5px; color: var(--muted); background: #0f1117cc;
+  padding: 3px 8px; border-radius: 6px; pointer-events: none; }
+#dg-mini { position: absolute; right: 12px; bottom: 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: #151821e6; cursor: crosshair; box-shadow: 0 4px 16px #0006; }
+.dg-tip { position: absolute; max-width: 420px; padding: 7px 10px; background: #1b1f2af5; border: 1px solid var(--line);
+  border-radius: 6px; font-size: 12.5px; line-height: 1.45; pointer-events: none; box-shadow: 0 4px 14px #0008; z-index: 2; }
+.dg-tip b { font-weight: 600; }

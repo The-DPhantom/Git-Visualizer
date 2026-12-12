@@ -2,7 +2,7 @@
 
 (() => {
   // Zeilenhöhe / Spurbreite hängen von der Ansicht ab (Liste vs. nur Graph)
-  const SIZES = { list: { row: 30, lane: 18 }, graph: { row: 28, lane: 28 } };
+  const SIZES = { list: { row: 30, lane: 18 }, graph: { row: 28, lane: 28 }, diagram: { row: 30, lane: 18 } };
   let ROW_H = SIZES.list.row;
   let LANE_W = SIZES.list.lane;
   const GRAPH_PAD = 10;
@@ -920,6 +920,7 @@
 
   function renderVisible() {
     const d = state.data;
+    if (state.view === 'diagram') return window.Diagram?.render();
     if (!d) return;
     const L = state.layout;
     const n = d.commits.length;
@@ -1074,6 +1075,7 @@
     if (center) vp.scrollTop = Math.max(0, y - vp.clientHeight / 2 + ROW_H / 2);
     else if (y < vp.scrollTop) vp.scrollTop = y;
     else if (y + ROW_H > vp.scrollTop + vp.clientHeight) vp.scrollTop = y + ROW_H - vp.clientHeight;
+    if (state.view === 'diagram') window.Diagram?.reveal(i, center);
     renderVisible();
     showDetails(d.commits[i]);
   }
@@ -1430,6 +1432,9 @@
     ROW_H = SIZES[view].row;
     LANE_W = SIZES[view].lane;
     document.body.classList.toggle('graph-mode', view === 'graph');
+    document.body.classList.toggle('diagram-mode', view === 'diagram');
+    $('diagram').classList.toggle('hidden', view !== 'diagram');
+    if (view === 'diagram') window.Diagram?.show();
     document.documentElement.style.setProperty('--row-h', `${ROW_H}px`);
     els.viewBtns.forEach((b) => b.classList.toggle('active', b.dataset.view === view));
     savePrefs();
@@ -1452,7 +1457,7 @@
       if (typeof p.content === 'boolean') els.content.checked = p.content;
       if (typeof p.remotes === 'boolean') els.remotes.checked = p.remotes;
       if (p.limit && [...els.limit.options].some((o) => o.value === p.limit)) els.limit.value = p.limit;
-      setView(p.view === 'graph' ? 'graph' : 'list', { keepPosition: false });
+      setView(['graph', 'diagram'].includes(p.view) ? p.view : 'list', { keepPosition: false });
     } catch {
       setView('list', { keepPosition: false });
     }
@@ -1505,6 +1510,7 @@
     if (e.key === 'ArrowUp') { e.preventDefault(); selectRow(Math.max(state.selected - 1, 0)); }
     if (e.key === 'Escape' && state.highlight) clearHighlight();
     if (e.key.toLowerCase() === 'g') setView(state.view === 'graph' ? 'list' : 'graph');
+    if (e.key.toLowerCase() === 'd') setView(state.view === 'diagram' ? 'list' : 'diagram');
   });
 
   // Beim Zurückkehren ins Fenster still aktualisieren
@@ -1583,6 +1589,23 @@
     getDeleted: () => state.deleted,
     getForks: () => state.forks,
     getSelectedCommit: () => state.data?.commits[state.selected] || null,
+    // für die Diagramm-Ansicht (diagram.js)
+    getLayout: () => state.layout,
+    getUi: () => ({ selected: state.selected, highlight: state.highlight, matches: state.matches }),
+    colorOf: (idx) => colorOf(idx),
+    customColor: (name) => customColor(name),
+    forksAt: (hash) => forksAt(hash),
+    ownerOf: (hash) => state.owner.get(hash) || null,
+    ghostAt: (hash) => {
+      const g = state.ghosts.get(hash);
+      return g && deletedShown(g.name) ? g : null;
+    },
+    remotesShown: () => els.remotes.checked,
+    selectRow: (i) => selectRow(i),
+    focusByName: (name) => {
+      const b = state.data?.branches.find((x) => x.name === name) || state.deleted.get(name);
+      if (b) toggleHighlight(b);
+    },
     branchColor: (name) => branchColor(name),
     colorKey: (name) => colorKey(name),
     plainName,
