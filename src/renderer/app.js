@@ -1371,7 +1371,7 @@
         forkLines.push(`<div class="d-fork" style="--bc:${branchColor(r.name)}"><span class="d-fork-icon">★</span><span>${branchChip(r.name)} ist ein Hauptbranch</span></div>`);
       }
     }
-    const mergeHtml = c.parents.length > 1 ? mergeFlowHtml(c) : '';
+    const mergeHtml = (c.parents.length > 1 ? mergeFlowHtml(c) : '') + splitFlowHtml(c);
 
     els.detailsBody.innerHTML = `
       <div class="d-tab" data-tab="overview">
@@ -1486,6 +1486,54 @@
       <div class="mf-col">${sources.join('')}</div>
       <div class="mf-arrow"><span>${via}</span><div class="mf-line"></div></div>
       <div class="mf-col mf-into">${side(into, p1)}</div>
+    </div>`;
+  }
+
+  /**
+   * Gegenstück zur Merge-Karte: An diesem Commit teilt sich die Historie.
+   * Links der Branch des Commits, rechts alle Branches, die direkt auf ihm aufbauen
+   * (Kinder, deren erster Elternteil dieser Commit ist) – inkl. gelöschter Branches.
+   */
+  function splitFlowHtml(c) {
+    const all = [...state.allByHash.values()];
+    const kids = all.filter((k) => k.parents[0] === c.hash);
+    if (kids.length < 2) return '';
+    const laneColor = (h, name) => {
+      const r = state.rowByHash.get(h);
+      return customColor(name) || (r != null ? colorOf(state.layout.rows[r]?.color ?? 0) : name ? branchColor(name) : '#8b93a7');
+    };
+    const brs = state.data.branches;
+    const own = state.owner.get(c.hash);
+    const base = ancestors(all, c.hash);
+    const pill = (name, hash, b) => {
+      const label = name || short(hash);
+      return `<span class="mf-branch" style="--c:${laneColor(hash, name)}"${b ? ` data-branch="${esc(b.name)}"` : ''} title="${esc(label)}">⎇ ${esc(label)}</span>`;
+    };
+
+    const seen = new Set();
+    const targets = [];
+    for (const k of kids) {
+      const o = state.owner.get(k.hash);
+      const name = o?.name || null;
+      if (name && seen.has(name)) continue;
+      if (name) seen.add(name);
+      const b = name ? brs.find((x) => x.name === name) : null;
+      const tip = b?.hash || (name && state.deleted.get(name)?.hash) || k.hash;
+      let n = 0;
+      for (const h of ancestors(all, tip)) if (!base.has(h)) n++;
+      const cont = !!own && name === own.name;
+      targets.push({ cont, html: `<div class="mf-side">
+        ${pill(name, k.hash, b)}
+        <span class="mf-sub">${cont ? '<span class="muted">führt fort ·</span> ' : ''}<a class="link mono" data-hash="${esc(k.hash)}">${short(k.hash)}</a>${o?.deleted || (name && !b) ? ' <span class="badge gone">gelöscht</span>' : ''} <span class="muted">· ${n} Commit${n === 1 ? '' : 's'}</span></span>
+      </div>` });
+    }
+    if (targets.length < 2) return '';
+    targets.sort((a, b) => b.cont - a.cont);
+    const ownB = own ? brs.find((x) => x.name === own.name) : null;
+    return `<div class="d-merge d-split">
+      <div class="mf-col"><div class="mf-side">${pill(own?.name, c.hash, ownB)}<span class="mf-sub"><a class="link mono" data-hash="${esc(c.hash)}">${short(c.hash)}</a>${own?.deleted ? ' <span class="badge gone">gelöscht</span>' : ''}</span></div></div>
+      <div class="mf-arrow"><span>teilt sich in ${targets.length}</span><div class="mf-line"></div></div>
+      <div class="mf-col mf-into">${targets.map((t) => t.html).join('')}</div>
     </div>`;
   }
 
