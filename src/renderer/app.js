@@ -1493,11 +1493,12 @@
    * Gegenstück zur Merge-Karte: An diesem Commit teilt sich die Historie.
    * Links der Branch des Commits, rechts alle Branches, die direkt auf ihm aufbauen
    * (Kinder, deren erster Elternteil dieser Commit ist) – inkl. gelöschter Branches.
+   * Gibt es nur eine Fortsetzung, erscheint die Karte, wenn sie auf einem anderen Branch liegt.
    */
   function splitFlowHtml(c) {
     const all = [...state.allByHash.values()];
     const kids = all.filter((k) => k.parents[0] === c.hash);
-    if (kids.length < 2) return '';
+    if (!kids.length) return '';
     const laneColor = (h, name) => {
       const r = state.rowByHash.get(h);
       return customColor(name) || (r != null ? colorOf(state.layout.rows[r]?.color ?? 0) : name ? branchColor(name) : '#8b93a7');
@@ -1522,17 +1523,22 @@
       let n = 0;
       for (const h of ancestors(all, tip)) if (!base.has(h)) n++;
       const cont = !!own && name === own.name;
-      targets.push({ cont, html: `<div class="mf-side">
+      targets.push({ cont, name, b, html: `<div class="mf-side">
         ${pill(name, k.hash, b)}
         <span class="mf-sub">${cont ? '<span class="muted">führt fort ·</span> ' : ''}<a class="link mono" data-hash="${esc(k.hash)}">${short(k.hash)}</a>${o?.deleted || (name && !b) ? ' <span class="badge gone">gelöscht</span>' : ''} <span class="muted">· ${n} Commit${n === 1 ? '' : 's'}</span></span>
       </div>` });
     }
-    if (targets.length < 2) return '';
-    targets.sort((a, b) => b.cont - a.cont);
     const ownB = own ? brs.find((x) => x.name === own.name) : null;
+    if (targets.length < 2) {
+      // Normale Fortsetzung auf demselben Branch (auch lokal/Remote) braucht keine Karte
+      const [t] = targets;
+      const plain = (name, b) => (b ? plainName(b) : name);
+      if (!own || !t.name || plain(t.name, t.b) === plain(own.name, ownB)) return '';
+    }
+    targets.sort((a, b) => b.cont - a.cont);
     return `<div class="d-merge d-split">
       <div class="mf-col"><div class="mf-side">${pill(own?.name, c.hash, ownB)}<span class="mf-sub"><a class="link mono" data-hash="${esc(c.hash)}">${short(c.hash)}</a>${own?.deleted ? ' <span class="badge gone">gelöscht</span>' : ''}</span></div></div>
-      <div class="mf-arrow"><span>teilt sich in ${targets.length}</span><div class="mf-line"></div></div>
+      <div class="mf-arrow"><span>${targets.length > 1 ? `teilt sich in ${targets.length}` : 'geht weiter in'}</span><div class="mf-line"></div></div>
       <div class="mf-col mf-into">${targets.map((t) => t.html).join('')}</div>
     </div>`;
   }
