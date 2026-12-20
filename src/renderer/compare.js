@@ -41,9 +41,34 @@
     return chunks;
   }
 
+  /** Diff-Text einfärben (Suchtreffer optional markiert). */
+  function diffHtml(patch, q = '') {
+    const lines = patch ? patch.replace(/^\n+|\n+$/g, '').split('\n').slice(0, 4000).map((l) => {
+      const cls = l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : /^(diff|index|---|\+\+\+|similarity|rename|new file|deleted file)/.test(l) ? 'meta' : '';
+      return `<span class="dl ${cls}">${mark(l, q) || ' '}</span>`;
+    }).join('') : '';
+    return `<pre class="cmp-diff">${lines || '<span class="dl muted">Kein Text-Diff</span>'}</pre>`;
+  }
+
+  /** Pfad, bei dem nur der Ordner gekürzt wird – der Dateiname bleibt lesbar. */
+  function pathHtml(p, q) {
+    const k = p.lastIndexOf('/') + 1;
+    return `${k ? `<span class="p-dir">${mark(p.slice(0, k), q)}</span>` : ''}<span class="p-name">${mark(p.slice(k), q)}</span>`;
+  }
+
+  const STATUS = { A: 'Neu', D: 'Gelöscht', M: 'Geändert', R: 'Umbenannt', C: 'Kopiert', T: 'Typ geändert' };
+
+  /** Eine Datei als aufklappbare Zeile – für Vergleich und Commit-Details gleich. */
+  function fileHtml(f, { i, open = false, diff = '', q = '', extra = '' }) {
+    const nums = f.add == null ? '<span class="muted">binär</span>' : `<span class="add">+${f.add}</span> <span class="del">−${f.del}</span>`;
+    return `<div class="cmp-file${open ? ' open' : ''}">
+      <div class="cmp-fhead" data-file="${i}" title="${STATUS[f.status] || ''}: ${f.from ? `${esc(f.from)} → ` : ''}${esc(f.path)}"><span class="cmp-st st-${esc(f.status)}">${esc(f.status)}</span><span class="cmp-path">${pathHtml(f.path, q)}</span>${extra}<span class="cmp-nums">${nums}</span></div>
+      ${f.from ? `<div class="cmp-from">vorher ${mark(f.from, q)}</div>` : ''}${open ? diff || '' : ''}</div>`;
+  }
+
   /**
    * Bindet den Vergleich in einen Container ein.
-   * opts: { repo, base, baseLabel, branches, suggest, colorOf(name), jump(hash), relTime, getTarget, setTarget, onWide }
+   * opts: { repo, base, baseLabel, branches, suggest, colorOf(name), jump(hash), relTime, getTarget, setTarget }
    */
   function mount(root, opts) {
     const st = { data: null, target: null, q: '', tab: 'graph', open: new Set(), closed: new Set(), token: 0 };
@@ -151,7 +176,6 @@
           <span class="cmp-name" style="--c:${ca}" title="Stand A: ${esc(A)}">${esc(A)}</span>
           <button class="icon-btn cmp-swap" title="Seiten tauschen">${window.Icons.icon('swap')}</button>
           <span class="cmp-name" style="--c:${cb}" title="Stand B: ${esc(B)}">${esc(B)}</span>
-          <button class="icon-btn cmp-wide" title="Panel breiter/schmaler">⤢</button>
         </div>
         <div class="cmp-verdict">${verdict}</div>
         <div class="cmp-stats">
@@ -168,7 +192,6 @@
         <div class="cmp-body"></div>`;
 
       result.querySelector('.cmp-swap').addEventListener('click', swap);
-      result.querySelector('.cmp-wide').addEventListener('click', () => opts.onWide?.());
       const search = result.querySelector('.cmp-search');
       let t;
       search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { st.q = search.value.trim(); renderBody(); }, 120); });
@@ -177,7 +200,7 @@
         if (e.key === 'Escape') { search.value = ''; st.q = ''; renderBody(); }
       });
       result.querySelectorAll('.cmp-tabs button').forEach((btn) => btn.addEventListener('click', () => { st.tab = btn.dataset.tab; renderBody(); }));
-      result.addEventListener('click', (e) => {
+      result.onclick = (e) => { // ersetzt den Listener des vorigen Vergleichs
         const j = e.target.closest('[data-jump]');
         if (j) { opts.jump(j.dataset.jump); return; }
         const f = e.target.closest('[data-file]');
@@ -187,7 +210,7 @@
           else { st.open.add(i); st.closed.delete(i); }
           renderBody();
         }
-      });
+      };
       renderBody();
     }
 
@@ -273,22 +296,13 @@
       if (!shown.length) return '<p class="muted">Keine Datei passt zur Suche.</p>';
       const head = `<p class="cmp-dir muted">Grün: steht so in <b>A</b> · rot: steht so in <b>B</b>.</p>`;
       const items = shown.map(({ f, i, inDiff }) => {
-        const nums = f.add == null ? '<span class="muted">binär</span>' : `<span class="add">+${f.add}</span> <span class="del">−${f.del}</span>`;
-        const name = f.from ? `${mark(f.from, q)} → ${mark(f.path, q)}` : mark(f.path, q);
         // Bei wenigen Treffern im Diff automatisch aufklappen, außer der Nutzer hat zugeklappt
         const open = st.open.has(i) || (q && inDiff > 0 && shown.length <= 3 && !st.closed.has(i));
-        let diff = '';
-        if (open) {
-          const p = patchFor(f, i);
-          const lines = p.split('\n').slice(0, 4000).map((l) => {
-            const cls = l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : /^(diff|index|---|\+\+\+|similarity|rename|new file|deleted file)/.test(l) ? 'meta' : '';
-            return `<span class="dl ${cls}">${mark(l, q) || ' '}</span>`;
-          }).join('');
-          diff = `<pre class="cmp-diff">${lines || '<span class="muted">Kein Text-Diff</span>'}</pre>`;
-        }
-        return `<div class="cmp-file${open ? ' open' : ''}">
-          <div class="cmp-fhead" data-file="${i}"><span class="cmp-st st-${esc(f.status)}">${esc(f.status)}</span><span class="cmp-path">${name}</span>${q && inDiff ? `<span class="badge">${inDiff}× im Diff</span>` : ''}<span class="cmp-nums">${nums}</span></div>
-          ${diff}</div>`;
+        return fileHtml(f, {
+          i, open, q,
+          diff: open ? diffHtml(patchFor(f, i), q) : '',
+          extra: q && inDiff ? `<span class="badge">${inDiff}× im Diff</span>` : '',
+        });
       }).join('');
       return head + items + (d.patchTruncated ? '<p class="muted">Diff sehr groß – nur teilweise geladen.</p>' : '');
     }
@@ -300,5 +314,5 @@
     return { run };
   }
 
-  window.Compare = { mount };
+  window.Compare = { mount, fileHtml, diffHtml };
 })();

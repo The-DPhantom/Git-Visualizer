@@ -56,36 +56,26 @@
           <button data-view="graph">⑂ Nur Graph</button>
           <button data-view="diagram" title="Zoombares Diagramm: jeder Commit als Punkt, alle Abzweigungen (Taste D)">◈ Diagramm</button>
         </div>
-        <label class="toggle" title="Jeder Branch bekommt eine eigene Spur, die an seinem Abzweigpunkt abgeht – auch wenn die Historie linear ist">
-          <input type="checkbox" id="opt-lanes" checked />
-          <span>Abzweigungen</span>
-        </label>
-        <label class="toggle" title="Kompakte Darstellung: niedrigere Zeilen, zusammengefasste Branch-Labels, ohne Autor-Spalte">
-          <input type="checkbox" id="opt-compact" />
-          <span>Kompakt</span>
-        </label>
-        <label class="toggle" title="Zeigt nur Commits mit Branch/Tag sowie Abzweig- und Merge-Punkte; dazwischenliegende Commits werden ausgeblendet">
-          <input type="checkbox" id="opt-simplify" />
-          <span>Nur Struktur</span>
-        </label>
-        <label class="toggle" title="Reihenfolge nach Inhalt statt nur nach Datum: leere Merges (z.B. von GitHub-PRs) stehen direkt über dem Stand, den sie enthalten – Branches mit mehr Inhalt bleiben oben">
-          <input type="checkbox" id="opt-content" checked />
-          <span>Nach Inhalt</span>
-        </label>
-        <label class="toggle" title="Remote-Branches (z.B. origin/…) einbeziehen">
-          <input type="checkbox" id="opt-remotes" checked />
-          <span>Remotes</span>
-        </label>
-        <select id="opt-limit" class="input select" title="Maximale Anzahl Commits">
-          <option value="300">300</option>
-          <option value="1000" selected>1000</option>
-          <option value="3000">3000</option>
-          <option value="10000">10000</option>
-        </select>
+        <div class="view-menu">
+          <button id="btn-view" class="btn" data-icon="sliders" aria-haspopup="true" aria-expanded="false" title="Was der Graph zeigt">Anzeige</button>
+          <div id="view-panel" class="view-panel hidden">
+            <label class="opt"><input type="checkbox" id="opt-lanes" checked /><span><b>Abzweigungen</b><small>Jeder Branch bekommt eine eigene Spur</small></span></label>
+            <label class="opt"><input type="checkbox" id="opt-remotes" checked /><span><b>Remotes</b><small>Remote-Branches wie origin/… einbeziehen</small></span></label>
+            <label class="opt"><input type="checkbox" id="opt-content" checked /><span><b>Nach Inhalt</b><small>Leere Merges direkt über den Stand setzen, den sie enthalten</small></span></label>
+            <label class="opt"><input type="checkbox" id="opt-simplify" /><span><b>Nur Struktur</b><small>Nur Branch-Spitzen, Tags, Abzweigungen und Merges</small></span></label>
+            <label class="opt"><input type="checkbox" id="opt-compact" /><span><b>Kompakt</b><small>Niedrigere Zeilen, ohne Autor</small></span></label>
+            <label class="opt-limit"><span>Höchstens laden</span><select id="opt-limit" class="input select">
+              <option value="300">300 Commits</option>
+              <option value="1000" selected>1.000 Commits</option>
+              <option value="3000">3.000 Commits</option>
+              <option value="10000">10.000 Commits</option>
+            </select></label>
+          </div>
+        </div>
         <button id="btn-fetch" class="btn" title="git fetch --all --prune">Fetch</button>
         <button id="btn-refresh" class="btn icon-only" data-icon="refresh" title="Neu laden (F5)"></button>
         <button id="btn-chat" class="btn chat-toggle" data-icon="sparkle" title="KI-Assistent: Befehle im Repository ausführen (Strg+K)">KI</button>
-        <button id="btn-settings" class="btn" data-icon="settings" title="Einstellungen (Sprache, Branch-Farben)">Einstellungen</button>
+        <button id="btn-settings" class="btn icon-only" data-icon="settings" title="Einstellungen (Sprache, Branch-Farben)" aria-label="Einstellungen"></button>
       </div>
     </div>
 
@@ -148,14 +138,23 @@
       </div>
 
       <aside id="details" class="hidden">
-        <div class="details-head">
-          <h3>Commit-Details</h3>
-          <button id="btn-close-details" class="icon-btn" data-icon="x" title="Schließen"></button>
+        <div class="d-head">
+          <div class="d-head-top">
+            <span id="d-kind" class="d-kind"></span>
+            <button id="d-hash" class="d-hash mono" title="Hash kopieren"></button>
+            <button id="btn-wide" class="icon-btn" data-icon="wide" title="Panel breiter/schmaler"></button>
+            <button id="btn-close-details" class="icon-btn" data-icon="x" title="Schließen (Esc)"></button>
+          </div>
+          <h3 id="d-subject" class="d-subject"></h3>
+          <div id="d-meta" class="d-meta"></div>
+          <div id="d-where" class="d-where"></div>
         </div>
-        <div id="details-tabs" class="tabs">
-          <button data-tab="overview" class="active">Übersicht &amp; Vergleich</button>
-          <button data-tab="files">Dateien &amp; Branches</button>
-          <button data-tab="history" title="Alle Commits vor diesem Commit, chronologisch">Historie</button>
+        <div id="details-tabs" class="tabs" role="tablist">
+          <button role="tab" data-tab="overview">Übersicht</button>
+          <button role="tab" data-tab="files">Dateien<span class="d-count"></span></button>
+          <button role="tab" data-tab="branches">Branches<span class="d-count"></span></button>
+          <button role="tab" data-tab="compare">Vergleich</button>
+          <button role="tab" data-tab="history" title="Alle Commits vor diesem Commit">Historie<span class="d-count"></span></button>
         </div>
         <div id="details-body"></div>
       </aside>
@@ -206,6 +205,7 @@
   <script src="icons.js"></script>
   <script src="graph.js"></script>
   <script src="compare.js"></script>
+  <script src="details.js"></script>
   <script src="app.js"></script>
   <script src="diagram.js"></script>
   <script src="branches.js"></script>
