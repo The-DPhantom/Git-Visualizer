@@ -74,9 +74,14 @@
       || list.find((b) => forks.get(b.name)?.root);
   }
 
+  /** Branch samt lokalem bzw. Remote-Gegenstück. */
+  const groupOf = (b) => App().branchGroups().find((g) => g.key === App().plainName(b))
+    || { key: App().plainName(b), local: b.remote ? null : b, remotes: b.remote ? [b] : [] };
+
   // ---------- Kontextmenü ----------
   function menu(b, rect) {
     const isCurrent = !b.remote && b.name === head();
+    const canDelete = !isCurrent || groupOf(b).remotes.length > 0;
     const items = [
       { act: 'checkout', icon: 'checkout', label: 'Auschecken', hide: b.remote || isCurrent },
       { act: 'new', icon: 'plus', label: 'Neuen Branch von hier…' },
@@ -85,7 +90,7 @@
       { act: 'hide', icon: 'eyeOff', label: 'Ausblenden', disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht ausgeblendet werden' : 'Lokal und Remote im Graph und in der Liste ausblenden' },
       { act: 'reset-color', icon: 'reset', label: 'Standardfarbe', hide: !window.AppSettings.branchColors[repo()]?.[App().colorKey(b.name)] },
       { sep: true },
-      { act: 'delete', icon: 'trash', label: b.remote ? 'Remote-Branch löschen…' : 'Branch löschen…', danger: true, disabled: isCurrent, title: isCurrent ? 'Der ausgecheckte Branch kann nicht gelöscht werden' : '' },
+      { act: 'delete', icon: 'trash', label: 'Branch löschen…', danger: true, disabled: !canDelete, title: canDelete ? '' : 'Der ausgecheckte Branch kann nicht gelöscht werden' },
     ].filter((x) => !x.hide);
     menuEl.innerHTML = `<div class="ctx-title" style="--bc:${App().branchColor(b.name)}">${esc(b.name)}</div>` + items.map((x) => (x.sep
       ? '<div class="ctx-sep"></div>'
@@ -152,43 +157,57 @@
     });
   }
 
+  /** Löschen: Auswahl, ob lokal, auf dem Remote oder beides. Der ausgecheckte lokale Branch ist gesperrt. */
   function remove(b) {
     if (!b) return;
-    const all = branches();
-    const plain = App().plainName(b);
-    const upstream = !b.remote && b.upstream && all.find((x) => x.name === b.upstream);
-    const isCurrent = !b.remote && b.name === head();
-    if (isCurrent) return App().toast(`„${b.name}“ ist ausgecheckt. Wechsle zuerst auf einen anderen Branch.`, true);
+    const g = groupOf(b);
+    const isCurrent = !!g.local && g.local.name === head();
+    if (isCurrent && !g.remotes.length) return App().toast(`„${g.key}“ ist ausgecheckt. Wechsle zuerst auf einen anderen Branch.`, true);
+    const only = !g.local && g.remotes.length === 1; // nur ein Ort: nichts auszuwählen
     openModal(`
       <h3>Branch löschen</h3>
-      <p>Soll <span class="d-chip bchip" style="--bc:${App().branchColor(b.name)}">${b.remote ? '☁' : '⎇'} ${esc(b.name)}</span> gelöscht werden?</p>
-      ${b.remote
-        ? `<p class="m-warn">Der Branch wird auf dem Server (GitHub) gelöscht – für alle, die mit diesem Repository arbeiten. Commits, die in anderen Branches stecken, bleiben dort erhalten.</p>`
-        : `<p class="muted">Nur der lokale Branch wird gelöscht. Commits, die in anderen Branches stecken, bleiben erhalten.</p>
-           ${upstream ? `<label class="m-check"><input type="checkbox" id="m-remote" /> Auch den Remote-Branch <b>${esc(upstream.name)}</b> auf GitHub löschen</label>` : ''}
-           <label class="m-check"><input type="checkbox" id="m-force" /> Auch löschen, wenn noch nicht gemergt (Commits können verloren gehen)</label>`}
+      <p>Wo soll <span class="d-chip bchip" style="--bc:${App().branchColor(b.name)}">${window.Icons.icon(g.local ? 'branch' : 'cloud')}${esc(g.key)}</span> gelöscht werden?</p>
+      ${g.local ? `<label class="m-check${isCurrent ? ' disabled' : ''}"><input type="checkbox" data-del="${esc(g.local.name)}"${isCurrent ? ' disabled' : ' checked'} /> Lokal${isCurrent ? ' (ausgecheckt, kann nicht gelöscht werden)' : ''}</label>` : ''}
+      ${g.remotes.map((r) => `<label class="m-check"><input type="checkbox" data-del="${esc(r.name)}" data-remote="1"${only ? ' checked' : ''} /> Auf dem Server: <b>${esc(r.name)}</b></label>`).join('')}
+      <p class="m-warn hidden" id="m-server">Der Branch wird auf dem Server (GitHub) gelöscht – für alle, die mit diesem Repository arbeiten.</p>
+      <p class="muted">Commits, die in anderen Branches stecken, bleiben erhalten.</p>
+      ${g.local && !isCurrent ? '<label class="m-check"><input type="checkbox" id="m-force" /> Lokal auch löschen, wenn noch nicht gemergt (Commits können verloren gehen)</label>' : ''}
       <div class="m-error"></div>
       <div class="m-actions"><button class="btn" data-close>Abbrechen</button><button class="btn primary danger" id="m-ok">Löschen</button></div>`);
+    const boxes = [...modal.querySelectorAll('[data-del]')];
+    const sync = () => {
+      $('m-ok').disabled = !boxes.some((x) => x.checked);
+      $('m-server').classList.toggle('hidden', !boxes.some((x) => x.checked && x.dataset.remote));
+    };
+    boxes.forEach((x) => x.addEventListener('change', sync));
+    sync();
     $('m-ok').addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
+      const gone = [];
       try {
-        await run(btn, 'Lösche…', async () => {
-          if (b.remote) {
-            await window.api.deleteBranch(repo(), { name: b.name, remote: true });
-          } else {
-            await window.api.deleteBranch(repo(), { name: b.name, force: $('m-force')?.checked });
-            if ($('m-remote')?.checked) await window.api.deleteBranch(repo(), { name: upstream.name, remote: true });
+        await run(e.currentTarget, 'Lösche…', async () => {
+          // Lokal zuerst: Git prüft „gemergt“ auch gegen den Remote-Branch
+          for (const x of boxes.filter((y) => y.checked)) {
+            const remote = !!x.dataset.remote;
+            await window.api.deleteBranch(repo(), { name: x.dataset.del, remote, force: !remote && $('m-force')?.checked });
+            gone.push(remote ? x.dataset.del : 'lokal');
+            x.checked = false;
+            x.disabled = true;
           }
         });
         closeModal();
-        App().toast(`Branch „${plain}“ gelöscht`);
+        App().toast(`Branch „${g.key}“ gelöscht (${gone.join(' + ')})`);
         App().reload();
       } catch (err) {
         const msg = App().cleanErr(err);
         if (/NOT_MERGED/.test(msg)) {
-          modal.querySelector('.m-error').textContent = msg.replace('NOT_MERGED: ', '') + ' Setze den Haken „Auch löschen, wenn noch nicht gemergt“, wenn du sicher bist.';
+          modal.querySelector('.m-error').textContent = msg.replace('NOT_MERGED: ', '') + ' Setze den Haken „Lokal auch löschen, wenn noch nicht gemergt“, wenn du sicher bist.';
           $('m-force')?.closest('.m-check')?.classList.add('attention');
         }
+        if (gone.length) {
+          modal.querySelector('.m-error').textContent += ` Bereits gelöscht: ${gone.join(', ')}.`;
+          App().reload();
+        }
+        sync();
       }
     });
   }

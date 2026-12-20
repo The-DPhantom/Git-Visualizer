@@ -486,10 +486,12 @@
     const d = state.data;
     if (!d) return;
     const q = els.branchFilter.value.trim().toLowerCase();
-    const list = d.branches.filter((b) => !q || b.name.toLowerCase().includes(q));
-    const local = list.filter((b) => !b.remote).sort(sortBranches(d.head));
-    const remote = list.filter((b) => b.remote).sort((a, b) => b.date - a.date);
-    els.branchCount.textContent = `${d.branches.length}`;
+    const all = branchGroups().filter((g) => g.local || els.remotes.checked);
+    const list = all.filter((g) => !q || [g.local, ...g.remotes].some((b) => b && b.name.toLowerCase().includes(q)))
+      .sort((a, b) => sortBranches(d.head)(a.main, b.main));
+    const local = list.filter((g) => g.local);
+    const remote = list.filter((g) => !g.local);
+    els.branchCount.textContent = `${all.length}`;
     els.branchList.innerHTML = '';
 
     const group = (title, items) => {
@@ -498,10 +500,10 @@
       h.className = 'branch-group';
       h.textContent = `${title} (${items.length})`;
       els.branchList.appendChild(h);
-      for (const b of items) els.branchList.appendChild(branchItem(b, d));
+      for (const g of items) els.branchList.appendChild(branchItem(g, d));
     };
     group('Lokal', local);
-    if (els.remotes.checked) group('Remote', remote);
+    group('Nur auf dem Remote', remote);
     if (!local.length && !remote.length) {
       els.branchList.innerHTML = '<p class="hint">Keine Branches gefunden.</p>';
     }
@@ -640,12 +642,34 @@
 
   const sortBranches = (head) => (a, b) => (a.name === head ? -1 : b.name === head ? 1 : b.date - a.date);
 
-  function branchItem(b, d) {
+  /** Lokaler Branch und gleichnamige Remote-Branches als ein Eintrag: { key, local, remotes, main }. */
+  function branchGroups() {
+    const groups = new Map();
+    for (const b of state.data?.branches || []) {
+      const key = plainName(b);
+      if (!groups.has(key)) groups.set(key, { key, local: null, remotes: [] });
+      const g = groups.get(key);
+      if (b.remote) g.remotes.push(b);
+      else g.local = b;
+    }
+    for (const g of groups.values()) {
+      g.remotes.sort((a, b) => b.name.startsWith('origin/') - a.name.startsWith('origin/'));
+      g.main = g.local || g.remotes[0];
+    }
+    return [...groups.values()];
+  }
+  const remoteOf = (name) => name.slice(0, name.indexOf('/'));
+  /** Wo ein Branch liegt, zum Beispiel „lokal + origin“. */
+  const placesText = (local, remoteNames) => [local ? 'lokal' : '', ...remoteNames.map(remoteOf)].filter(Boolean).join(' + ');
+
+  function branchItem(g, d) {
+    const b = g.main;
+    const focused = [g.local, ...g.remotes].find((x) => x && x.name === state.highlight?.name);
     const row = state.rowByHash.get(b.hash);
     const color = customColor(b.name) || (row != null ? colorOf(state.layout.rows[row].color) : '#555b6b');
     const div = document.createElement('div');
     const isCurrent = !b.remote && b.name === d.head;
-    div.className = 'branch-item' + (isCurrent ? ' current' : '') + (state.highlight?.name === b.name ? ' highlighted' : '');
+    div.className = 'branch-item' + (isCurrent ? ' current' : '') + (b.remote ? ' remote-only' : '') + (focused ? ' highlighted' : '');
     const badges = [];
     if (b.ahead) badges.push(`<span class="badge ahead" title="${b.ahead} Commit(s) vor ${esc(b.upstream)}">↑${b.ahead}</span>`);
     if (b.behind) badges.push(`<span class="badge behind" title="${b.behind} Commit(s) hinter ${esc(b.upstream)}">↓${b.behind}</span>`);
@@ -653,6 +677,10 @@
     if (state.highlight?.continuedKeys.has(plainName(b))) {
       badges.push(`<span class="badge cont" title="Baut auf ${esc(state.highlight.name)} auf – führt ihn weiter">↗ führt fort</span>`);
     }
+    badges.push(`<span class="badge">${esc(placesText(g.local, g.remotes.map((r) => r.name)))}</span>`);
+    // Steht der Remote woanders als der lokale Branch, bleibt er über eine eigene Zeile erreichbar
+    const apart = g.local && els.remotes.checked ? g.remotes.filter((r) => r.hash !== b.hash) : [];
+    const apartLines = apart.map((r) => `<div class="bfork" data-remote="${esc(r.name)}" title="${esc(r.name)} fokussieren – Stand vom ${esc(dtf.format(r.date))}">${I('cloud')} <b>${esc(remoteOf(r.name))}</b> steht bei ${short(r.hash)}</div>`).join('');
     div.title = `${b.name}\nLetzter Commit: ${dtf.format(b.date)}${b.upstream ? `\nUpstream: ${b.upstream}` : ''}\n\nKlick: Branch fokussieren (zeigt, bis wohin er reicht) · erneut klicken zum Aufheben`;
     const fork = state.forks.get(b.name);
     let forkLine = '';
@@ -666,25 +694,27 @@
       forkLine = '<div class="bfork muted" title="Erhöhe das Commit-Limit, um den Abzweigpunkt zu finden">Abzweigung nicht im geladenen Bereich</div>';
     }
     div.style.setProperty('--bc', color);
-    div.innerHTML = `<button class="dot" data-color-anchor style="background:${color}" title="Farbe von „${esc(colorKey(b.name))}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(b.name)}">${breakable(b.name)}</div><div class="bmeta">${badges.join('')}<span class="badge">${esc(listDate(b.date))}</span></div>${forkLine}</div><button class="icon-btn b-menu" title="Aktionen: Branch erstellen, löschen, Pull Request, Farbe">⋯</button>`;
+    div.innerHTML = `<button class="dot" data-color-anchor title="Farbe von „${esc(g.key)}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(b.name)}">${breakable(g.key)}</div><div class="bmeta">${badges.join('')}<span class="badge">${esc(listDate(b.date))}</span></div>${apartLines}${forkLine}</div><button class="icon-btn b-menu" title="Aktionen: Branch erstellen, löschen, Pull Request, Farbe">⋯</button>`;
     // Gewählter Branch: Aktionen direkt darunter
-    if (state.highlight?.name === b.name) {
+    if (focused) {
+      const from = focused.name;
+      const canDelete = !isCurrent || g.remotes.length;
       const bar = document.createElement('div');
       bar.className = 'b-actions';
       bar.innerHTML = `
         ${!b.remote && !isCurrent ? `<button class="btn small" data-act="checkout" title="Auf diesen Branch wechseln">${I('checkout')}Auschecken</button>` : ''}
-        <button class="btn small" data-act="new" title="Neuen Branch ab ${esc(b.name)} erstellen">${I('plus')}Branch</button>
+        <button class="btn small" data-act="new" title="Neuen Branch ab ${esc(from)} erstellen">${I('plus')}Branch</button>
         <button class="btn small" data-act="pr" title="Pull Request für ${esc(b.name)} erstellen">${I('pr')}Pull Request</button>
         <button class="btn small" data-act="color" title="Farbe ändern">${I('palette')}Farbe</button>
         <button class="btn small" data-act="hide"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht ausgeblendet werden"' : ' title="Branch (lokal und Remote) im Graph und in der Liste ausblenden"'}>${I('eyeOff')}Ausblenden</button>
-        <button class="btn small danger" data-act="delete"${isCurrent ? ' disabled title="Der ausgecheckte Branch kann nicht gelöscht werden"' : ` title="${esc(b.name)} löschen"`}>${I('trash')}Löschen</button>`;
+        <button class="btn small danger" data-act="delete"${canDelete ? ` title="${esc(g.key)} löschen"` : ' disabled title="Der ausgecheckte Branch kann nicht gelöscht werden"'}>${I('trash')}Löschen</button>`;
       bar.addEventListener('click', (e) => {
         e.stopPropagation();
         const act = e.target.closest('[data-act]')?.dataset.act;
         const B = window.Branches;
         if (!act || !B) return;
         if (act === 'checkout') B.checkout(b);
-        if (act === 'new') B.create({ start: b.name, startLabel: b.name });
+        if (act === 'new') B.create({ start: from, startLabel: from });
         if (act === 'pr') B.pullRequest(b);
         if (act === 'color') B.pickColor(b, e.target.closest('[data-act]').getBoundingClientRect());
         if (act === 'hide') setBranchHidden(b.name, true);
@@ -696,6 +726,12 @@
       e.stopPropagation();
       jumpToCommit(fork.at);
     });
+    div.querySelectorAll('[data-remote]').forEach((el) => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const r = g.remotes.find((x) => x.name === el.dataset.remote);
+      if (state.rowByHash.get(r.hash) == null) return toast('Der Remote-Stand liegt außerhalb der geladenen Commits – erhöhe das Limit.');
+      toggleHighlight(r, { jump: true });
+    }));
     div.querySelector('.dot').addEventListener('click', (e) => {
       e.stopPropagation();
       window.Branches?.pickColor(b, e.currentTarget.getBoundingClientRect());
@@ -709,6 +745,7 @@
       window.Branches?.menu(b, { left: e.clientX, bottom: e.clientY, right: e.clientX });
     });
     div.addEventListener('click', () => {
+      if (focused) return clearHighlight();
       if (row == null) {
         toast('Der Branch-Tip liegt außerhalb der geladenen Commits – erhöhe das Limit.');
         return;
@@ -1186,7 +1223,7 @@
 
   // Detailpanel (details.js)
   const showDetails = window.CommitDetails({
-    state, els, $, I, chip, esc, short, relTime, dtf, branchColor, forksAt, plainName, parseMergeSubject,
+    state, els, $, I, chip, esc, short, relTime, dtf, branchColor, forksAt, plainName, placesText, parseMergeSubject,
     jumpToCommit, focusBranch, toast, cleanErr, renderVisible,
   }).show;
 
@@ -1465,6 +1502,7 @@
     branchColor: (name) => branchColor(name),
     colorKey: (name) => colorKey(name),
     plainName,
+    branchGroups,
     setBranchColor,
     setBranchHidden,
     checkPrWatch,

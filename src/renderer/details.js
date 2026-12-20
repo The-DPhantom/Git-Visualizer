@@ -14,7 +14,7 @@
  */
 window.CommitDetails = function createDetails(ctx) {
   const {
-    state, els, $, I, chip, esc, short, relTime, dtf, branchColor, forksAt, plainName, parseMergeSubject,
+    state, els, $, I, chip, esc, short, relTime, dtf, branchColor, forksAt, plainName, placesText, parseMergeSubject,
     jumpToCommit, focusBranch, toast, cleanErr, renderVisible,
   } = ctx;
   const TABS = ['overview', 'files', 'branches', 'compare', 'history'];
@@ -216,9 +216,8 @@ window.CommitDetails = function createDetails(ctx) {
     const f = state.forks.get(main);
     const origin = f?.from ? `abgezweigt von <b>${esc(f.from)}</b> bei ${hashLink(f.at)} · ${commits(f.ahead)} seitdem`
       : f?.root ? 'Hauptbranch' : 'Abzweigpunkt nicht geladen';
-    const places = [g.local ? 'lokal' : '', ...g.remotes.map((r) => r.split('/')[0])].filter(Boolean).join(' + ');
     return `<div class="d-branch">
-      <div class="d-branch-top">${chip(main)}<span class="d-places">${esc(places)}</span></div>
+      <div class="d-branch-top">${chip(main)}<span class="d-places">${esc(placesText(g.local, g.remotes))}</span></div>
       <div class="h-meta">${origin}</div></div>`;
   }
 

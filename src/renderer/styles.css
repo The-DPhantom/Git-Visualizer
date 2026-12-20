@@ -624,7 +624,10 @@ pre.c-add { border-color: #1f5c43; background: #3ecf8e0d; color: #a8f0cf; }
 }
 .bmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
 .branch-item .bfork { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
-button.dot { border: 0; padding: 0; margin-top: 4px; }
+button.dot { border: 0; padding: 0; margin-top: 4px; background: var(--bc); }
+.branch-item.remote-only .dot { background: transparent; border: 2px solid var(--bc); }
+.bfork[data-remote] .ic { width: 11px; height: 11px; }
+.m-check.disabled { opacity: .55; cursor: default; }
 .branch-item .dot.ghost-dot { margin-top: 4px; }
 .b-actions .btn.small { padding: 2px 7px; font-size: 11px; }
 .branch-item.deleted-item { align-items: flex-start; }
