@@ -366,17 +366,50 @@ ipcMain.handle('repo:graph', async (_e, repo, opts = {}) => {
   return { repo, name: path.basename(repo), commits, branches, head, dirty: status, limit, truncated: commits.length >= limit, hiddenKeys, deletedLog };
 });
 
+// Änderungen eines Commits gegenüber seinem ersten Elternteil (bei Merges: was neu ins Ziel kam)
+const COMMIT_DIFF = ['log', '-1', '--format=', '-m', '--first-parent', '--root', '-M', '--no-color', '--no-ext-diff'];
+
+/** Dateiliste: numstat liefert +/-, name-status den Änderungstyp (beide mit -z). */
+function parseFiles(numstat, nameStatus) {
+  const files = [];
+  const ns = numstat.replace(/^[\0\n]+/, '').split('\0');
+  for (let i = 0; i < ns.length; i++) {
+    if (!ns[i]) continue;
+    const [add, del, p] = ns[i].split('\t');
+    let path = p, from = null;
+    if (p === '') { from = ns[++i]; path = ns[++i]; } // Umbenennung: alt, neu folgen
+    files.push({ path, from, add: add === '-' ? null : Number(add), del: del === '-' ? null : Number(del), status: 'M' });
+  }
+  const st = nameStatus.replace(/^[\0\n]+/, '').split('\0');
+  const statusByPath = new Map();
+  for (let i = 0; i < st.length; i++) {
+    const code = st[i];
+    if (!code) continue;
+    if (/^[RC]/.test(code)) { i += 2; statusByPath.set(st[i], code[0]); } else { i += 1; statusByPath.set(st[i], code[0]); }
+  }
+  for (const f of files) f.status = statusByPath.get(f.path) || f.status;
+  return files;
+}
+
+ipcMain.handle('repo:commitDiff', async (_e, repo, hash, file, from) => {
+  if (!/^[0-9a-f]{7,64}$/i.test(hash)) throw new Error('Ungültiger Commit');
+  const paths = [from, file].filter(Boolean).map(String);
+  const patch = await git(repo, ['--literal-pathspecs', ...COMMIT_DIFF, '-p', hash, '--', ...paths]);
+  return patch.slice(0, PATCH_LIMIT);
+});
+
 ipcMain.handle('repo:commit', async (_e, repo, hash) => {
   if (!/^[0-9a-f]{7,64}$/i.test(hash)) throw new Error('Ungültiger Commit');
-  const [body, stat, contains, remotes] = await Promise.all([
+  const [body, numstat, nameStatus, contains, remotes] = await Promise.all([
     git(repo, ['show', '-s', '--format=%B', hash]),
-    git(repo, ['show', '--format=', '--stat=120', '--stat-graph-width=20', hash]).catch(() => ''),
+    git(repo, [...COMMIT_DIFF, '--numstat', '-z', hash]),
+    git(repo, [...COMMIT_DIFF, '--name-status', '-z', hash]),
     git(repo, ['branch', '-a', '--contains', hash, '--format=%(refname:short)']).catch(() => ''),
     remotesOf(repo),
   ]);
   return {
     body: body.trim(),
-    stat: stat.trim(),
+    files: parseFiles(numstat, nameStatus),
     // "origin/HEAD" (bzw. nur "origin") ist ein Verweis, kein eigener Branch
     containedIn: contains.split('\n').map((s) => s.trim())
       .filter((s) => s && !s.startsWith('(') && !s.endsWith('/HEAD') && !remotes.includes(s)),
@@ -441,31 +474,12 @@ ipcMain.handle('repo:compare', async (_e, repo, a, b) => {
     if (same) c.emptyLike = same; // gleicher Dateistand wie dieser Elternteil
   }
 
-  // Dateiliste: numstat liefert +/-, name-status den Änderungstyp (beide mit -z)
-  const files = [];
-  const ns = numstat.split('\0');
-  for (let i = 0; i < ns.length; i++) {
-    if (!ns[i]) continue;
-    const [add, del, p] = ns[i].split('\t');
-    let path = p, from = null;
-    if (p === '') { from = ns[++i]; path = ns[++i]; } // Umbenennung: alt, neu folgen
-    files.push({ path, from, add: add === '-' ? null : Number(add), del: del === '-' ? null : Number(del), status: 'M' });
-  }
-  const st = nameStatus.split('\0');
-  const statusByPath = new Map();
-  for (let i = 0; i < st.length; i++) {
-    const code = st[i];
-    if (!code) continue;
-    if (/^[RC]/.test(code)) { i += 2; statusByPath.set(st[i], code[0]); } else { i += 1; statusByPath.set(st[i], code[0]); }
-  }
-  for (const f of files) f.status = statusByPath.get(f.path) || f.status;
-
   return {
     a: ha, b: hb,
     mergeBases: bases.split('\n').map((s) => s.trim()).filter(Boolean),
     commits,
     truncated: commits.filter((c) => c.side !== 'base').length >= COMPARE_LIMIT,
-    files,
+    files: parseFiles(numstat, nameStatus),
     patch: patch.length > PATCH_LIMIT ? patch.slice(0, PATCH_LIMIT) : patch,
     patchTruncated: patch.length > PATCH_LIMIT,
   };

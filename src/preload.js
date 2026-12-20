@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   openFolder: (repo) => ipcRenderer.invoke('repo:open-folder', repo),
   graph: (repo, opts) => ipcRenderer.invoke('repo:graph', repo, opts),
   commit: (repo, hash) => ipcRenderer.invoke('repo:commit', repo, hash),
+  commitDiff: (repo, hash, file, from) => ipcRenderer.invoke('repo:commitDiff', repo, hash, file, from),
   compare: (repo, a, b) => ipcRenderer.invoke('repo:compare', repo, a, b),
   fetch: (repo) => ipcRenderer.invoke('repo:fetch', repo),
   setLanguage: (lang) => ipcRenderer.invoke('settings:setLanguage', lang),

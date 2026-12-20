@@ -59,7 +59,6 @@
     laneOverride: new Map(), // Farbindex -> eigene Farbe
     deleted: new Map(), // Name -> gelöschter Branch { name, hash, pr, merge, commits }
     allByHash: new Map(), // alle geladenen Commits (auch bei „Nur Struktur“)
-    detailsTab: ['files', 'history'].includes(localStorage.getItem('detailsTab')) ? localStorage.getItem('detailsTab') : 'overview',
   };
   // Globale Einstellungen (auch für chat.js / branches.js)
   window.AppSettings = { language: 'de', branchColors: {}, shownDeleted: {} };
@@ -81,6 +80,10 @@
     for (const [u, s] of units) if (abs >= s) return rtf.format(Math.round(diff / s), u);
     return 'gerade eben';
   }
+
+  /** Datum für Listen: in der letzten Woche relativ, sonst das Datum („letztes Jahr“ sagt zu wenig). */
+  const dayf = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const listDate = (ms) => (Math.abs(Date.now() - ms) < 7 * 864e5 ? relTime(ms) : dayf.format(ms));
 
   let toastTimer;
   function toast(msg, isError = false) {
@@ -271,7 +274,7 @@
         <button class="icon-btn repo-menu" data-act="folder" title="Im Explorer öffnen">${I('folder')}</button>
         <button class="icon-btn repo-menu" data-act="remove" title="Aus Liste entfernen">${I('x')}</button>`;
       li.addEventListener('click', async (e) => {
-        const act = e.target.dataset?.act;
+        const act = e.target.closest('[data-act]')?.dataset.act;
         if (act === 'folder') { e.stopPropagation(); window.api.openFolder(repo); return; }
         if (act === 'remove') {
           e.stopPropagation();
@@ -357,6 +360,7 @@
       // Zugehörigkeit zu Branches, auch gelöschten (Name aus der Merge-Nachricht)
       const { owner, ghosts } = inferBranches(data.commits, shownBranches, data.head);
       const logged = addLoggedDeleted(data, owner, ghosts, shownBranches);
+      preferLocal(data, owner, forks);
       state.owner = owner;
       state.ghosts = ghosts;
       state.allByHash = new Map(data.commits.map((c) => [c.hash, c]));
@@ -405,6 +409,27 @@
       }
     } finally {
       state.loading = false;
+    }
+  }
+
+  /**
+   * Zuordnung „origin/x“ auf den lokalen Branch „x“ umschreiben, wenn der den Commit
+   * ebenfalls enthält. So heißt derselbe Branch überall gleich.
+   */
+  function preferLocal(data, owner, forks) {
+    const localOf = new Map();
+    for (const r of data.branches) {
+      const l = r.remote && data.branches.find((b) => !b.remote && b.name === plainName(r));
+      if (l) localOf.set(r.name, { name: l.name, set: ancestors(data.commits, l.hash) });
+    }
+    if (!localOf.size) return;
+    for (const [hash, o] of owner) {
+      const l = !o.deleted && localOf.get(o.name);
+      if (l && l.set.has(hash)) owner.set(hash, { ...o, name: l.name });
+    }
+    for (const f of forks.values()) {
+      const l = f.from && localOf.get(f.from);
+      if (l && l.set.has(f.at)) f.from = l.name;
     }
   }
 
@@ -641,7 +666,7 @@
       forkLine = '<div class="bfork muted" title="Erhöhe das Commit-Limit, um den Abzweigpunkt zu finden">Abzweigung nicht im geladenen Bereich</div>';
     }
     div.style.setProperty('--bc', color);
-    div.innerHTML = `<button class="dot" data-color-anchor style="background:${color}" title="Farbe von „${esc(colorKey(b.name))}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(b.name)}">${breakable(b.name)}</div><div class="bmeta">${badges.join('')}<span class="badge">${esc(relTime(b.date))}</span></div>${forkLine}</div><button class="icon-btn b-menu" title="Aktionen: Branch erstellen, löschen, Pull Request, Farbe">⋯</button>`;
+    div.innerHTML = `<button class="dot" data-color-anchor style="background:${color}" title="Farbe von „${esc(colorKey(b.name))}“ ändern"></button><div class="bmain"><div class="bname" title="${esc(b.name)}">${breakable(b.name)}</div><div class="bmeta">${badges.join('')}<span class="badge">${esc(listDate(b.date))}</span></div>${forkLine}</div><button class="icon-btn b-menu" title="Aktionen: Branch erstellen, löschen, Pull Request, Farbe">⋯</button>`;
     // Gewählter Branch: Aktionen direkt darunter
     if (state.highlight?.name === b.name) {
       const bar = document.createElement('div');
@@ -923,28 +948,6 @@
     return el;
   }
 
-  /**
-   * Abzweig-Markierung: Linie oberhalb des Commits, an dem ein Branch aus einem
-   * anderen entsteht – vom Knoten nach rechts, mit Label „X entsteht hier aus Y“.
-   */
-  function forkMarkerEl(i, gw) {
-    const c = state.data.commits[i];
-    const names = forksAt(c.hash);
-    if (!names.length) return null;
-    const x = Math.min(xOf(state.layout.rows[i].col), gw - 4);
-    const el = document.createElement('div');
-    el.className = 'fork-mark';
-    el.style.top = `${i * ROW_H}px`;
-    el.style.setProperty('--fc', branchColor(names[0]));
-    el.style.setProperty('--fx', `${x}px`);
-    const labels = names.map((n) => {
-      const f = state.forks.get(n);
-      return `<span class="fm-label" data-focus="${esc(n)}" style="--fc:${branchColor(n)}" title="„${esc(n)}“ zweigt bei ${short(c.hash)} von „${esc(f?.from)}“ ab · ${f?.ahead} Commit(s) seitdem – Klick: Branch fokussieren">⑂ <b>${esc(n)}</b> entsteht hier aus <b>${esc(f?.from)}</b><span class="fm-n">↑ ${f?.ahead}</span></span>`;
-    });
-    el.innerHTML = `<div class="fm-line"></div><div class="fm-labels" style="max-width:calc(100% - ${gw + 24}px)">${labels.join('')}</div>`;
-    return el;
-  }
-
   // ---------- Virtualisierte Darstellung ----------
   function layoutViewport() {
     const n = state.data?.commits.length || 0;
@@ -1036,12 +1039,6 @@
     // --- Zeilen ---
     const frag = document.createDocumentFragment();
     for (let i = start; i < end; i++) frag.appendChild(rowEl(i, gw));
-    for (let i = start; i < end; i++) {
-      if (state.highlight?.tipRow === i) continue; // dort sitzt schon die Fokus-Linie
-      if (state.highlight?.origin.length && state.rowByHash.get(state.highlight.origin[0].at) === i) continue; // dort sitzt die Anfangs-Linie
-      const fm = forkMarkerEl(i, gw);
-      if (fm) frag.appendChild(fm);
-    }
     const marker = focusMarkerEl();
     if (marker) frag.appendChild(marker);
     const startMarker = focusStartEl();
@@ -1073,20 +1070,19 @@
     const forkBadges = forksAt(c.hash)
       .map((n) => {
         const f = state.forks.get(n);
-        const bc = branchColor(n);
-        return `<span class="ref fork" style="color:${bc};border-color:${bc}" title="Hier ist „${esc(n)}“ von „${esc(f?.from)}“ abgezweigt (${f?.ahead} Commit(s) seitdem)">⑂ ${esc(n)}</span>`;
+        return chip(n, { kind: 'fork', extra: `+${f?.ahead}`, title: `„${n}“ zweigt hier von „${f?.from}“ ab, ${f?.ahead} Commit(s) seitdem – Klick: Branch fokussieren` });
       })
       .join('');
     const g = state.ghosts.get(c.hash);
     // Gelöschte Branches nur zeigen, wenn eingeblendet (standardmäßig ausgeblendet)
     const ghost = g && deletedShown(g.name)
-      ? `<span class="ref ghost" data-deleted="${esc(g.name)}" style="color:${color};border-color:${color}" title="Gelöschter Branch „${esc(g.name)}“ – ${g.logged ? `über die App gelöscht (${g.logged.remote ? `auf ${esc(g.logged.remote)}` : 'lokal'}), dies war sein letzter Stand` : `${g.pr ? `über PR #${esc(g.pr)}` : 'per Merge'} (${short(g.merge)}) eingeflossen. Der Name stammt aus der Merge-Nachricht`}. Klick: Branch fokussieren">⌀ ${esc(g.name)} <span class="ghost-tag">gelöscht</span></span>`
+      ? chip(g.name, { deleted: true, color, title: `Gelöschter Branch „${g.name}“ – ${g.logged ? `über die App gelöscht (${g.logged.remote ? `auf ${g.logged.remote}` : 'lokal'}), dies war sein letzter Stand` : `${g.pr ? `über PR #${g.pr}` : 'per Merge'} (${short(g.merge)}) eingeflossen. Der Name stammt aus der Merge-Nachricht`}. Klick: Branch fokussieren` })
       : '';
     const hidden = c.hidden ? `<span class="hidden-count" title="${c.hidden} Commit(s) dazwischen ausgeblendet">⋯ ${c.hidden}</span>` : '';
     const empty = c.emptyOf
       ? hl?.equiv.has(c.hash)
         ? `<span class="empty-badge strong" title="Bringt nichts Neues – der Dateistand steckt schon in ${esc(hl.name)}">≡ inhaltlich in ${esc(hl.name)}</span>`
-        : `<span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)} – ${c.parents.length > 1 ? 'dieser Merge' : 'dieser Commit'} ändert keine Dateien">≡ leer</span>`
+        : `<span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)} – ${c.emptyOf !== c.parents[0] ? 'dieser Merge übernimmt den Stand der Quelle unverändert' : `${c.parents.length > 1 ? 'dieser Merge' : 'dieser Commit'} ändert keine Dateien`}">≡ leer</span>`
       : '';
     const own = state.owner.get(c.hash);
     if (state.view === 'graph') div.title = `${c.subject}\n${short(c.hash)} · ${c.author} · ${dtf.format(c.time)}${own ? `\nBranch: ${own.name}${own.deleted ? ' (gelöscht)' : ''}` : ''}`;
@@ -1096,9 +1092,30 @@
       <div class="c-graph" style="width:${gw}px"${laneTitle}></div>
       <div class="c-msg">${refs}${ghost}${forkBadges}<span class="subject" title="${esc(c.subject)}">${esc(c.subject)}</span>${empty}${hidden}</div>
       <div class="c-author" title="${esc(c.author)} <${esc(c.email)}>">${esc(c.author)}</div>
-      <div class="c-date" title="${esc(dtf.format(c.time))}">${esc(relTime(c.time))}</div>
+      <div class="c-date" title="${esc(dtf.format(c.time))} (${esc(relTime(c.time))})">${esc(listDate(c.time))}</div>
       <div class="c-hash">${short(c.hash)}</div>`;
     return div;
+  }
+
+  /**
+   * Ein Branch sieht überall gleich aus (Graph, Details, Historie):
+   * gefüllt = lokal vorhanden, umrandet = Remote-Branch, gestrichelt = gelöscht,
+   * Wolke = liegt (auch) auf dem Remote. kind: 'fork' | 'tag' | 'head' für die übrigen Labels.
+   */
+  function chip(name, { kind, deleted = false, color, synced, current, extra = '', title } = {}) {
+    const b = state.data?.branches.find((x) => x.name === name);
+    if (!kind && b && !b.remote) {
+      current ??= b.name === state.data.head;
+      synced ??= state.data.branches.some((x) => x.remote && x.hash === b.hash && plainName(x) === b.name);
+    }
+    const type = kind || (deleted ? 'ghost' : b?.remote ? 'remote' : 'local');
+    const isBranch = type === 'local' || type === 'remote' || type === 'fork';
+    const cloud = type === 'remote' || (type === 'local' && synced);
+    const icon = { tag: 'tag', fork: 'branch', ghost: 'trash' }[type] || (cloud ? 'cloud' : current ? 'check' : '');
+    const attr = type === 'ghost' ? ` data-deleted="${esc(name)}"` : isBranch ? ` data-focus="${esc(name)}"` : '';
+    const text = title || { tag: `Tag ${name}`, ghost: `Gelöschter Branch ${name}`, head: 'HEAD ohne Branch' }[type] || `${name} – Klick: Branch fokussieren`;
+    const style = type === 'tag' || type === 'head' ? '' : ` style="--bc:${color || branchColor(name)}"`;
+    return `<span class="ref ${type}${current ? ' current' : ''}"${attr}${style} title="${esc(text)}">${icon ? I(icon) : ''}<span class="ref-name">${esc(name)}</span>${extra ? `<span class="ref-n">${esc(extra)}</span>` : ''}</span>`;
   }
 
   /**
@@ -1128,24 +1145,21 @@
     const prio = (x) => (x.current ? 0 : x.name === laneName || x.name?.replace(/^[^/]+\//, '') === laneName ? 1 : x.type === 'local' ? 2 : x.type === 'tag' ? 3 : 4);
     items.sort((a, b) => prio(a) - prio(b));
 
-    const chip = (x) => {
-      if (x.type === 'head') return '<span class="ref head" title="HEAD (detached)">HEAD</span>';
-      const bc = customColor(x.name) || color;
-      if (x.type === 'local') {
-        const rem = synced.get(x.name);
-        const title = `${x.current ? 'Aktueller Branch: ' : 'Branch: '}${x.name}${rem ? `\nGleicher Stand auf: ${rem.join(', ')}` : ''} – Klick: Branch fokussieren`;
-        return `<span class="ref local${x.current ? ' current' : ''}" data-focus="${esc(x.name)}" style="background:${bc}" title="${esc(title)}">${x.current ? '⎇ ' : ''}${esc(x.name)}${rem ? ' <span class="ref-cloud">☁</span>' : ''}</span>`;
-      }
-      if (x.type === 'remote') return `<span class="ref remote" data-focus="${esc(x.name)}" style="color:${bc};border-color:${bc}" title="Remote-Branch ${esc(x.name)} – Klick: Branch fokussieren">☁ ${esc(x.name)}</span>`;
-      if (x.type === 'tag') return `<span class="ref tag" title="Tag: ${esc(x.name)}">${I('tag')}${esc(x.name)}</span>`;
-      return '';
+    const refChip = (x) => {
+      if (x.type === 'head') return chip('HEAD', { kind: 'head' });
+      if (x.type === 'tag') return chip(x.name, { kind: 'tag' });
+      const rem = synced.get(x.name);
+      return chip(x.name, {
+        color: customColor(x.name) || color, synced: !!rem, current: x.current,
+        title: `${x.current ? 'Aktueller Branch: ' : x.type === 'remote' ? 'Remote-Branch: ' : 'Branch: '}${x.name}${rem ? `\nGleicher Stand auf: ${rem.join(', ')}` : ''} – Klick: Branch fokussieren`,
+      });
     };
 
-    if (!els.compact.checked || items.length <= MAX_REFS_COMPACT + 1) return items.map(chip).join('');
+    if (!els.compact.checked || items.length <= MAX_REFS_COMPACT + 1) return items.map(refChip).join('');
     const shown = items.slice(0, MAX_REFS_COMPACT);
     const hidden = items.slice(MAX_REFS_COMPACT);
     const more = hidden.map((x) => (x.type === 'head' ? 'HEAD' : x.name)).join('\n');
-    return shown.map(chip).join('') + `<span class="ref more" title="${esc(more)}">+${hidden.length}</span>`;
+    return shown.map(refChip).join('') + `<span class="ref more" title="${esc(more)}">+${hidden.length}</span>`;
   }
 
   // ---------- Auswahl & Details ----------
@@ -1163,436 +1177,18 @@
     showDetails(d.commits[i]);
   }
 
-  let detailsToken = 0;
-
-  /** Farbiger Branch-Chip (Klick: Branch fokussieren). */
-  function branchChip(name, prefix = '') {
-    const b = state.data.branches.find((x) => x.name === name);
-    const icon = prefix || (b?.remote ? '☁ ' : '⎇ ');
-    return `<span class="d-chip bchip" data-branch="${esc(name)}" style="--bc:${branchColor(name)}" title="${esc(name)} – Klick: Branch fokussieren">${icon}${esc(name)}</span>`;
+  function focusBranch(name) {
+    const b = state.data?.branches.find((x) => x.name === name) || state.deleted.get(name);
+    if (!b) return;
+    if (b.deleted && !deletedShown(name)) return toast(`„${name}“ ist gelöscht und ausgeblendet – blende ihn links unter „Gelöscht“ ein.`);
+    toggleHighlight(b);
   }
 
-  /** Wie weit liegt der Commit unter der Spitze des Branches (über erste Eltern)? */
-  function depthBelowTip(tipHash, hash) {
-    let h = tipHash;
-    for (let n = 0; h && n < 20000; n++) {
-      if (h === hash) return n;
-      h = state.allByHash.get(h)?.parents[0];
-    }
-    return null;
-  }
-
-  function setDetailsTab(tab) {
-    state.detailsTab = tab;
-    localStorage.setItem('detailsTab', tab);
-    document.querySelectorAll('#details-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    els.detailsBody.querySelectorAll('.d-tab').forEach((t) => t.classList.toggle('hidden', t.dataset.tab !== tab));
-  }
-
-  // ---------- Detail-Tab „Historie“ ----------
-  const historyPrefs = (() => {
-    try { return { mode: 'line', order: 'desc', ...JSON.parse(localStorage.getItem('historyPrefs') || '{}') }; } catch { return { mode: 'line', order: 'desc' }; }
-  })();
-
-  /**
-   * Commits vor (und inkl.) c.
-   * mode 'line': erste Eltern – der Weg dieses Branches zurück bis zu seinem Ursprung.
-   * mode 'all':  alle Vorfahren, auch hineingemergte Commits, nach Datum.
-   * Nutzt alle geladenen Commits (auch die bei „Nur Struktur“ ausgeblendeten).
-   */
-  function historyOf(c, mode) {
-    const by = state.allByHash.size ? state.allByHash : new Map(state.data.commits.map((x) => [x.hash, x]));
-    const start = by.get(c.hash) || c;
-    const out = [];
-    let cut = false; // Historie reicht über die geladenen Commits hinaus
-    if (mode === 'line') {
-      const seen = new Set();
-      for (let cur = start; cur && !seen.has(cur.hash); cur = by.get(cur.parents[0])) {
-        seen.add(cur.hash);
-        out.push(cur);
-        if (cur.parents[0] && !by.has(cur.parents[0])) cut = true;
-      }
-      return { list: out, cut };
-    }
-    const seen = new Set();
-    const stack = [start.hash];
-    while (stack.length) {
-      const h = stack.pop();
-      if (seen.has(h)) continue;
-      seen.add(h);
-      const x = by.get(h);
-      if (!x) { cut = true; continue; }
-      out.push(x);
-      for (const p of x.parents) stack.push(p);
-    }
-    out.sort((a, b) => b.time - a.time);
-    return { list: out, cut };
-  }
-
-  function mountHistory(c) {
-    const box = $('d-history');
-    if (!box) return;
-    const btn = document.querySelector('#details-tabs [data-tab="history"]');
-    let shown = 200;
-    const render = () => {
-      const { list, cut } = historyOf(c, historyPrefs.mode);
-      btn.textContent = `Historie (${list.length.toLocaleString('de-DE')})`;
-      const items = historyPrefs.order === 'asc' ? list.slice().reverse() : list;
-      const lineMode = historyPrefs.mode === 'line';
-      let prevOwner;
-      const rows = items.slice(0, shown).map((x) => {
-        const own = state.owner.get(x.hash);
-        const name = own?.name || null;
-        const color = name ? branchColor(name) : '#8b93a7';
-        let head = '';
-        // In der Branch-Linie: Wechsel des Branches als Zwischenüberschrift
-        if (lineMode && name !== prevOwner) {
-          head = `<div class="h-group" style="--bc:${color}">${name ? `${branchChip(name, own.deleted ? '⌀ ' : '')}${own.deleted ? ' <span class="muted">gelöscht</span>' : ''}` : '<span class="muted">ohne Branch</span>'}</div>`;
-          prevOwner = name;
-        }
-        const merge = x.parents.length > 1;
-        return `${head}<div class="h-item${x.hash === c.hash ? ' current' : ''}${state.rowByHash.has(x.hash) ? '' : ' off'}" data-hash="${esc(x.hash)}" style="--bc:${color}" title="${esc(x.subject)}\n${esc(x.hash)}">
-          <span class="h-dot${merge ? ' merge' : ''}"></span>
-          <span class="h-main"><span class="h-subj">${esc(x.subject)}</span>
-            <span class="h-meta"><span class="mono">${short(x.hash)}</span> · ${esc(x.author)} · <span title="${esc(relTime(x.time))}">${esc(dtf.format(x.time))}</span>${!lineMode && name ? ` · <span class="h-owner">${esc(name)}</span>` : ''}</span></span>
-        </div>`;
-      }).join('');
-      const more = items.length > shown
-        ? `<button class="btn small h-more">Weitere ${Math.min(500, items.length - shown).toLocaleString('de-DE')} von ${(items.length - shown).toLocaleString('de-DE')} anzeigen</button>` : '';
-      const note = cut
-        ? `<p class="muted small">Ältere Commits sind nicht geladen – erhöhe oben das Limit (${els.limit.value}).</p>` : '';
-      box.innerHTML = `
-        <div class="h-bar">
-          <div class="segmented" title="Welche Commits">
-            <button data-mode="line" class="${lineMode ? 'active' : ''}" title="Nur über die ersten Eltern: der Weg dieses Branches zurück bis zum Ursprung">Branch-Linie</button>
-            <button data-mode="all" class="${lineMode ? '' : 'active'}" title="Alle Vorfahren, auch Commits, die hineingemergt wurden">Alle Vorfahren</button>
-          </div>
-          <button class="btn small h-order" title="Sortierung umkehren">${historyPrefs.order === 'asc' ? '↑ Älteste zuerst' : '↓ Neueste zuerst'}</button>
-        </div>
-        <div class="h-list">${rows}</div>${more}${note}`;
-      box.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
-        historyPrefs.mode = b.dataset.mode;
-        localStorage.setItem('historyPrefs', JSON.stringify(historyPrefs));
-        shown = 200;
-        render();
-      }));
-      box.querySelector('.h-order').addEventListener('click', () => {
-        historyPrefs.order = historyPrefs.order === 'asc' ? 'desc' : 'asc';
-        localStorage.setItem('historyPrefs', JSON.stringify(historyPrefs));
-        render();
-      });
-      box.querySelector('.h-more')?.addEventListener('click', () => { shown += 500; render(); });
-      // Klick auf einen Eintrag springt zum Commit (data-hash), die Details bleiben auf „Historie“
-      bindDetailLinks(box.querySelector('.h-list'));
-    };
-    render();
-  }
-
-  /** Karte „Commit liegt auf Branch …“ – farbig hinterlegt in der Farbe des Branches. */
-  function ownerCardHtml(c) {
-    const own = state.owner.get(c.hash);
-    const d = state.data;
-    if (!own) {
-      return `<div class="d-owner" style="--bc:#8b93a7">
-        <div class="d-owner-label">Commit liegt auf</div>
-        <div class="d-owner-name muted">keinem erkennbaren Branch</div>
-        <div class="d-owner-sub" id="d-also"></div>
-        ${ownerActions(c, null)}
-      </div>`;
-    }
-    const row = state.rowByHash.get(c.hash);
-    const color = customColor(own.name) || (row != null ? colorOf(state.layout.rows[row].color) : '#8b93a7');
-    const b = d.branches.find((x) => x.name === own.name);
-    const sub = [];
-    if (b) {
-      const depth = depthBelowTip(b.hash, c.hash);
-      if (depth === 0) sub.push('<b>neuester Commit</b> (Spitze des Branches)');
-      else if (depth != null) sub.push(`${depth} Commit${depth === 1 ? '' : 's'} unter der Spitze`);
-      else sub.push('über einen Merge enthalten');
-      const f = state.forks.get(b.name);
-      if (f?.from) sub.push(`abgezweigt von ${branchChip(f.from)} bei <a class="link mono" data-hash="${esc(f.at)}">${short(f.at)}</a>`);
-      else if (f?.root) sub.push('Hauptbranch');
-      if (!b.remote && b.name === d.head) sub.push('<span class="badge head">ausgecheckt</span>');
-    }
-    if (own.deleted) {
-      sub.push(`<span class="badge gone" title="Der Name stammt aus der Merge-Nachricht">gelöscht</span>${own.merge ? ` ${own.pr ? `über PR #${esc(own.pr)}` : 'gemergt'} in <a class="link mono" data-hash="${esc(own.merge)}">${short(own.merge)}</a>` : ''}`);
-    }
-    return `<div class="d-owner" style="--bc:${color}">
-      <div class="d-owner-label">Commit liegt auf Branch</div>
-      <div class="d-owner-name"><span class="d-owner-chip"${b ? ` data-branch="${esc(b.name)}"` : ''}>${b?.remote ? '☁' : '⎇'} ${esc(own.name)}</span></div>
-      <div class="d-owner-sub">${sub.join(' · ')}</div>
-      <div class="d-owner-sub" id="d-also"><span class="muted">Lade, in welchen Branches er noch steckt…</span></div>
-      ${ownerActions(c, own.deleted ? null : b)}
-    </div>`;
-  }
-
-  // Branch-Aktionen (PR, Farbe, Löschen) sitzen in der Seitenleiste; hier nur „Branch ab diesem Commit“
-  function ownerActions() {
-    return `<div class="d-actions">
-      <button class="btn small" data-act="new-branch" title="Neuen Branch ab diesem Commit erstellen">${I('branch')}Branch von hier erstellen</button>
-    </div>`;
-  }
-
-  function bindDetailLinks(root) {
-    root.querySelectorAll('[data-hash]:not([data-bound])').forEach((a) => {
-      a.dataset.bound = '1';
-      a.addEventListener('click', () => jumpToCommit(a.dataset.hash));
-    });
-    root.querySelectorAll('[data-branch]:not([data-bound])').forEach((chip) => {
-      chip.dataset.bound = '1';
-      chip.addEventListener('click', () => {
-        const b = state.data.branches.find((x) => x.name === chip.dataset.branch);
-        if (b) toggleHighlight(b);
-      });
-    });
-  }
-
-  async function showDetails(c) {
-    // Im Graph ausgeblendete Eltern (gelöschte Branches) hier trotzdem nennen
-    if (c.realParents) c = { ...c, parents: c.realParents };
-    const token = ++detailsToken;
-    els.details.classList.remove('hidden');
-    const parents = c.parents
-      .map((p, i) => `<a class="link mono" data-hash="${esc(p)}">${short(p)}</a>${c.parents.length > 1 ? ` <span class="muted">(${i === 0 ? 'Ziel' : 'Quelle'})</span>` : ''}`)
-      .join(', ') || '<span class="muted">– (Root-Commit)</span>';
-    const refs = c.refs.filter((r) => r.name).map((r) => (r.type === 'tag' ? `<span class="d-chip">${I('tag')}${esc(r.name)}</span>` : branchChip(r.name))).join('');
-    // Abzweig-Infos: Branches, die hier abzweigen, und woher die Branches auf diesem Commit kommen
-    const forkLines = [];
-    for (const n of forksAt(c.hash)) {
-      const f = state.forks.get(n);
-      forkLines.push(`<div class="d-fork" style="--bc:${branchColor(n)}"><span class="d-fork-icon">⑂</span><span>${branchChip(n)} zweigt hier von ${branchChip(f.from)} ab · ${f.ahead} Commit${f.ahead === 1 ? '' : 's'} seitdem</span></div>`);
-    }
-    for (const r of c.refs) {
-      if (r.type !== 'local' && r.type !== 'remote') continue;
-      const f = state.forks.get(r.name);
-      if (f?.from) {
-        forkLines.push(`<div class="d-fork" style="--bc:${branchColor(r.name)}"><span class="d-fork-icon">↰</span><span>${branchChip(r.name)} wurde von ${branchChip(f.from)} bei <a class="link mono" data-hash="${esc(f.at)}">${short(f.at)}</a> abgezweigt · ${f.ahead} Commit${f.ahead === 1 ? '' : 's'} seitdem</span></div>`);
-      } else if (f?.root) {
-        forkLines.push(`<div class="d-fork" style="--bc:${branchColor(r.name)}"><span class="d-fork-icon">★</span><span>${branchChip(r.name)} ist ein Hauptbranch</span></div>`);
-      }
-    }
-    const mergeHtml = (c.parents.length > 1 ? mergeFlowHtml(c) : '') + splitFlowHtml(c);
-
-    els.detailsBody.innerHTML = `
-      <div class="d-tab" data-tab="overview">
-        <p class="d-subject">${esc(c.subject)}</p>
-        ${ownerCardHtml(c)}
-        <div id="d-body-slot"></div>
-        ${mergeHtml}
-        <dl class="d-grid">
-          <dt>Commit</dt><dd class="mono"><a class="link" id="d-copy" title="Hash kopieren">${esc(c.hash)}</a></dd>
-          <dt>Autor</dt><dd>${esc(c.author)} <span class="muted">&lt;${esc(c.email)}&gt;</span></dd>
-          <dt>Datum</dt><dd>${esc(dtf.format(c.time))} <span class="muted">(${esc(relTime(c.time))})</span></dd>
-          <dt>Eltern</dt><dd>${parents}${c.emptyOf ? ` <span class="empty-badge" title="Dateistand identisch mit ${short(c.emptyOf)}">≡ ${c.parents.length > 1 ? 'leerer Merge' : 'leer'}</span>` : ''}</dd>
-        </dl>
-        ${c.emptyOf ? `<div class="d-note">≡ ${c.parents.length > 1 ? 'Dieser Merge' : 'Dieser Commit'} ändert keine Dateien: der Stand ist identisch mit <a class="link mono" data-hash="${esc(c.emptyOf)}">${short(c.emptyOf)}</a>. Branches, die ${short(c.emptyOf)} enthalten, sind inhaltlich auf demselben Stand.</div>` : ''}
-        ${refs ? `<div class="d-section-title">Zeigt hierauf</div><div class="d-chips">${refs}</div>` : ''}
-        <div class="d-section-title">Vergleich mit Branch</div>
-        <div id="d-compare" class="cmp"></div>
-      </div>
-      <div class="d-tab" data-tab="files">
-        <div class="d-section-title">Geänderte Dateien</div>
-        <div id="d-stat" class="d-stat muted">Lade…</div>
-        <div class="d-section-title">Enthalten in Branches</div>
-        <div id="d-contains" class="d-chips"><span class="muted">Lade…</span></div>
-        <div class="d-section-title">Abzweigungen</div>
-        ${forkLines.length ? forkLines.join('') : '<p class="muted small">An diesem Commit zweigt kein Branch ab.</p>'}
-      </div>
-      <div class="d-tab" data-tab="history" id="d-history"></div>`;
-    setDetailsTab(state.detailsTab);
-    mountHistory(c);
-    const filesTabBtn = document.querySelector('#details-tabs [data-tab="files"]');
-    filesTabBtn.textContent = 'Dateien & Branches';
-
-    mountCompare(c);
-    bindDetailLinks(els.detailsBody);
-    $('d-copy').addEventListener('click', () => {
-      navigator.clipboard.writeText(c.hash);
-      toast('Commit-Hash kopiert');
-    });
-    const own = state.owner.get(c.hash);
-    els.detailsBody.querySelector('.d-owner [data-act="new-branch"]')
-      ?.addEventListener('click', () => window.Branches?.create({ start: c.hash, startLabel: short(c.hash) }));
-
-    try {
-      const info = await window.api.commit(state.repo, c.hash);
-      if (token !== detailsToken) return;
-      const body = info.body.split('\n').slice(1).join('\n').trim();
-      if (body) $('d-body-slot').innerHTML = `<p class="d-body">${esc(body)}</p>`;
-      const hiddenNames = new Set((state.data.hiddenBranches || []).map((b) => b.name));
-      const list = info.containedIn.filter((n) => !hiddenNames.has(n));
-      const local = list.filter((n) => !state.data.branches.find((b) => b.name === n)?.remote);
-      const remote = list.filter((n) => state.data.branches.find((b) => b.name === n)?.remote);
-      const cont = $('d-contains');
-      const chips = (names) => names.slice(0, 60).map((n) => branchChip(n)).join('') + (names.length > 60 ? `<span class="muted">+${names.length - 60} weitere</span>` : '');
-      cont.innerHTML = list.length
-        ? `${local.length ? `<div class="d-sub-title">Lokal (${local.length})</div>${chips(local)}` : ''}${remote.length ? `<div class="d-sub-title">Remote (${remote.length})</div>${chips(remote)}` : ''}`
-        : '<span class="muted">In keinem Branch (z.B. nur über Tag erreichbar)</span>';
-      const also = $('d-also');
-      if (also) {
-        const others = list.filter((n) => n !== own?.name);
-        also.innerHTML = others.length
-          ? `Auch enthalten in ${others.slice(0, 4).map((n) => branchChip(n)).join(' ')}${others.length > 4 ? ` <a class="link" data-goto="files">+${others.length - 4} weitere</a>` : ''}`
-          : list.length ? '<span class="muted">Nur in diesem Branch enthalten</span>' : '';
-        also.querySelector('[data-goto]')?.addEventListener('click', () => setDetailsTab('files'));
-      }
-      const stat = $('d-stat');
-      stat.textContent = info.stat || 'Keine Dateiänderungen';
-      stat.classList.toggle('muted', !info.stat);
-      const nFiles = /(\d+) files? changed/.exec(info.stat || '')?.[1];
-      filesTabBtn.textContent = `Dateien & Branches${nFiles ? ` (${nFiles})` : ''}`;
-      bindDetailLinks(els.detailsBody);
-    } catch (err) {
-      if (token === detailsToken) $('d-stat').textContent = cleanErr(err);
-    }
-  }
-
-  /**
-   * Merge-Richtung als Kasten: Quelle(n) → Ziel.
-   * Ziel = erster Elternteil (der Branch, auf dem gemergt wurde), Quelle = weitere Eltern.
-   * Namen kommen aus der Merge-Nachricht, sonst aus der Spur-Zuordnung.
-   */
-  function mergeFlowHtml(c) {
-    const info = parseMergeSubject(c.subject);
-    const ownerName = (h) => state.owner.get(h)?.name;
-    const laneColor = (h) => {
-      const r = state.rowByHash.get(h);
-      return r != null ? colorOf(state.layout.rows[r]?.color ?? 0) : '#8b93a7';
-    };
-    const brs = state.data.branches;
-    const findBranch = (n) => brs.find((b) => b.name === n) || brs.find((b) => plainName(b) === n && !b.remote) || brs.find((b) => plainName(b) === n);
-    const side = (name, hash, extra = '') => {
-      const b = name ? findBranch(name) : null;
-      const label = name || short(hash);
-      return `<div class="mf-side">
-        <span class="mf-branch" style="--c:${laneColor(hash)}"${b ? ` data-branch="${esc(b.name)}"` : ''} title="${esc(label)}">⎇ ${esc(label)}</span>
-        <span class="mf-sub"><a class="link mono" data-hash="${esc(hash)}">${short(hash)}</a>${name && !b ? ' <span class="badge gone">gelöscht</span>' : ''}${extra}</span>
-      </div>`;
-    };
-
-    const [p1, ...rest] = c.parents;
-    const into = info?.into || ownerName(c.hash) || ownerName(p1);
-    // Commits, die der Merge neu hineinbringt (nur im geladenen Bereich gezählt)
-    const base = ancestors(state.data.commits, p1);
-    const sources = rest.map((p, i) => {
-      const from = (i === 0 && info?.from) || ownerName(p);
-      let n = 0;
-      for (const h of ancestors(state.data.commits, p)) if (!base.has(h)) n++;
-      const count = ` <span class="muted">· ${n ? `${n} Commit${n === 1 ? '' : 's'}` : 'nichts Neues'}</span>`;
-      return side(from, p, count);
-    });
-    const via = info?.pr ? `PR #${esc(info.pr)}` : 'gemergt';
-    return `<div class="d-merge">
-      <div class="mf-col">${sources.join('')}</div>
-      <div class="mf-arrow"><span>${via}</span><div class="mf-line"></div></div>
-      <div class="mf-col mf-into">${side(into, p1)}</div>
-    </div>`;
-  }
-
-  /**
-   * Gegenstück zur Merge-Karte: An diesem Commit teilt sich die Historie.
-   * Links der Branch des Commits, rechts alle Branches, die direkt auf ihm aufbauen
-   * (Kinder, deren erster Elternteil dieser Commit ist) – inkl. gelöschter Branches.
-   * Gibt es nur eine Fortsetzung, erscheint die Karte, wenn sie auf einem anderen Branch liegt.
-   */
-  function splitFlowHtml(c) {
-    const all = [...state.allByHash.values()];
-    const kids = all.filter((k) => k.parents[0] === c.hash);
-    if (!kids.length) return '';
-    const laneColor = (h, name) => {
-      const r = state.rowByHash.get(h);
-      return customColor(name) || (r != null ? colorOf(state.layout.rows[r]?.color ?? 0) : name ? branchColor(name) : '#8b93a7');
-    };
-    const brs = state.data.branches;
-    const own = state.owner.get(c.hash);
-    const base = ancestors(all, c.hash);
-    const pill = (name, hash, b) => {
-      const label = name || short(hash);
-      return `<span class="mf-branch" style="--c:${laneColor(hash, name)}"${b ? ` data-branch="${esc(b.name)}"` : ''} title="${esc(label)}">⎇ ${esc(label)}</span>`;
-    };
-
-    const seen = new Set();
-    const targets = [];
-    for (const k of kids) {
-      const o = state.owner.get(k.hash);
-      const name = o?.name || null;
-      if (name && seen.has(name)) continue;
-      if (name) seen.add(name);
-      const b = name ? brs.find((x) => x.name === name) : null;
-      const tip = b?.hash || (name && state.deleted.get(name)?.hash) || k.hash;
-      let n = 0;
-      for (const h of ancestors(all, tip)) if (!base.has(h)) n++;
-      const cont = !!own && name === own.name;
-      targets.push({ cont, name, b, html: `<div class="mf-side">
-        ${pill(name, k.hash, b)}
-        <span class="mf-sub">${cont ? '<span class="muted">führt fort ·</span> ' : ''}<a class="link mono" data-hash="${esc(k.hash)}">${short(k.hash)}</a>${o?.deleted || (name && !b) ? ' <span class="badge gone">gelöscht</span>' : ''} <span class="muted">· ${n} Commit${n === 1 ? '' : 's'}</span></span>
-      </div>` });
-    }
-    const ownB = own ? brs.find((x) => x.name === own.name) : null;
-    if (targets.length < 2) {
-      // Normale Fortsetzung auf demselben Branch (auch lokal/Remote) braucht keine Karte
-      const [t] = targets;
-      const plain = (name, b) => (b ? plainName(b) : name);
-      if (!own || !t.name || plain(t.name, t.b) === plain(own.name, ownB)) return '';
-    }
-    targets.sort((a, b) => b.cont - a.cont);
-    return `<div class="d-merge d-split">
-      <div class="mf-col"><div class="mf-side">${pill(own?.name, c.hash, ownB)}<span class="mf-sub"><a class="link mono" data-hash="${esc(c.hash)}">${short(c.hash)}</a>${own?.deleted ? ' <span class="badge gone">gelöscht</span>' : ''}</span></div></div>
-      <div class="mf-arrow"><span>${targets.length > 1 ? `teilt sich in ${targets.length}` : 'geht weiter in'}</span><div class="mf-line"></div></div>
-      <div class="mf-col mf-into">${targets.map((t) => t.html).join('')}</div>
-    </div>`;
-  }
-
-  /** Zuletzt gewähltes Vergleichsziel je Repository (lesen bzw. setzen). */
-  function compareTarget(value) {
-    const all = JSON.parse(localStorage.getItem('compareTargets') || '{}');
-    if (value === undefined) return all[state.repo] || null;
-    all[state.repo] = value;
-    localStorage.setItem('compareTargets', JSON.stringify(all));
-    return value;
-  }
-
-  /** Vergleich des gewählten Commits (bzw. seines Branches) mit einem anderen Branch. */
-  function mountCompare(c) {
-    const d = state.data;
-    const shown = d.branches.filter((b) => els.remotes.checked || !b.remote);
-    const onCommit = c.refs.filter((r) => r.type === 'local' || r.type === 'remote');
-    const own = onCommit.find((r) => r.type === 'local') || onCommit[0];
-    const baseLabel = own ? own.name : short(c.hash);
-    const ownBranch = own && d.branches.find((b) => b.name === own.name);
-
-    // Vorschläge: Hauptbranch, aktueller Branch, Herkunft und Remote-Gegenstück
-    const suggest = [];
-    const root = shown.find((b) => !b.remote && ['main', 'master', 'trunk'].includes(b.name)) || shown.find((b) => state.forks.get(b.name)?.root);
-    if (root) suggest.push(root.name);
-    if (d.head && d.head !== 'HEAD') suggest.push(d.head);
-    const fork = own && state.forks.get(own.name);
-    if (fork?.from) suggest.push(fork.from);
-    if (ownBranch?.upstream) suggest.push(ownBranch.upstream);
-    for (const b of shown) if (b.hash !== c.hash && suggest.length < 6 && (b.date > Date.now() - 14 * 864e5)) suggest.push(b.name);
-
-    window.Compare.mount($('d-compare'), {
-      repo: state.repo,
-      base: c.hash,
-      baseLabel,
-      branches: shown.filter((b) => b.name !== baseLabel),
-      suggest: suggest.filter((n) => n !== baseLabel && !onCommit.some((r) => r.name === n)),
-      colorOf: (n) => branchColor(n),
-      jump: (hash) => jumpToCommit(hash),
-      relTime,
-      getTarget: () => compareTarget(),
-      setTarget: (t) => compareTarget(t),
-      onWide: () => {
-        els.details.classList.toggle('wide');
-        localStorage.setItem('detailsWide', els.details.classList.contains('wide') ? '1' : '');
-        renderVisible();
-      },
-      onSwap: (_target, targetHash) => {
-        compareTarget(baseLabel);
-        jumpToCommit(targetHash);
-      },
-    });
-  }
+  // Detailpanel (details.js)
+  const showDetails = window.CommitDetails({
+    state, els, $, I, chip, esc, short, relTime, dtf, branchColor, forksAt, plainName, parseMergeSubject,
+    jumpToCommit, focusBranch, toast, cleanErr, renderVisible,
+  }).show;
 
   // ---------- Suche ----------
   function applySearch(jump) {
@@ -1627,25 +1223,27 @@
   window.addEventListener('resize', () => renderVisible());
 
   els.rows.addEventListener('click', (e) => {
-    const pill = e.target.closest('[data-focus]');
-    if (pill) {
-      const b = state.data?.branches.find((x) => x.name === pill.dataset.focus);
-      if (b) toggleHighlight(b);
-    }
-    const ghostPill = e.target.closest('[data-deleted]');
-    if (ghostPill) {
-      const d = state.deleted.get(ghostPill.dataset.deleted);
-      if (d) toggleHighlight(d);
-    }
+    const pill = e.target.closest('[data-focus],[data-deleted]');
+    if (pill) focusBranch(pill.dataset.focus || pill.dataset.deleted);
     const row = e.target.closest('.row');
     if (row) selectRow(Number(row.dataset.row));
   });
 
-  $('btn-close-details').addEventListener('click', () => {
+  function closeDetails() {
     els.details.classList.add('hidden');
     state.selected = -1;
     renderVisible();
-  });
+  }
+  $('btn-close-details').addEventListener('click', closeDetails);
+
+  // Menü „Anzeige“ mit den Optionen der Ansicht
+  const viewPanel = $('view-panel');
+  const setViewPanel = (open) => {
+    viewPanel.classList.toggle('hidden', !open);
+    $('btn-view').setAttribute('aria-expanded', open);
+  };
+  $('btn-view').addEventListener('click', () => setViewPanel(viewPanel.classList.contains('hidden')));
+  document.addEventListener('mousedown', (e) => { if (!e.target.closest('.view-menu')) setViewPanel(false); });
 
   $('btn-add').addEventListener('click', async () => {
     const res = await window.api.addRepo();
@@ -1760,11 +1358,15 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); loadGraph(); return; }
     if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); els.search.focus(); els.search.select(); return; }
+    if (e.key === 'Escape' && !viewPanel.classList.contains('hidden')) { setViewPanel(false); return; }
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
     if (!state.data) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); selectRow(Math.min(state.selected + 1, state.data.commits.length - 1)); }
     if (e.key === 'ArrowUp') { e.preventDefault(); selectRow(Math.max(state.selected - 1, 0)); }
-    if (e.key === 'Escape' && state.highlight) clearHighlight();
+    if (e.key === 'Escape' && $('modal-backdrop').classList.contains('hidden')) {
+      if (state.highlight) clearHighlight();
+      else if (!els.details.classList.contains('hidden')) closeDetails();
+    }
     if (e.key.toLowerCase() === 'g') setView(state.view === 'graph' ? 'list' : 'graph');
     if (e.key.toLowerCase() === 'd') setView(state.view === 'diagram' ? 'list' : 'diagram');
   });
@@ -1781,8 +1383,6 @@
   }, AUTO_REFRESH_MS);
   // Pull Requests mit „nach dem Mergen löschen“ alle 5 Minuten prüfen
   setInterval(() => checkPrWatch(true), 5 * 60 * 1000);
-
-  document.querySelectorAll('#details-tabs button').forEach((b) => b.addEventListener('click', () => setDetailsTab(b.dataset.tab)));
 
   /**
    * Gemerkte PRs prüfen und – wenn gemergt – deren Branch löschen lassen.
@@ -1878,7 +1478,6 @@
   // ---------- Start ----------
   (async () => {
     loadPrefs();
-    if (localStorage.getItem('detailsWide')) els.details.classList.add('wide');
     const s = await window.api.getSettings();
     window.AppSettings.language = s.language === 'en' ? 'en' : 'de';
     window.AppSettings.branchColors = s.branchColors || {};
