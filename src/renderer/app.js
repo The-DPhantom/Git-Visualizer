@@ -29,7 +29,7 @@
     repoName: $('repo-name'), repoMeta: $('repo-meta'),
     search: $('search'), simplify: $('opt-simplify'), content: $('opt-content'), remotes: $('opt-remotes'), limit: $('opt-limit'),
     lanes: $('opt-lanes'), compact: $('opt-compact'),
-    fetch: $('btn-fetch'), refresh: $('btn-refresh'),
+    pull: $('btn-pull'), refresh: $('btn-refresh'),
     viewport: $('viewport'), spacer: $('spacer'), svg: $('graph-svg'), rows: $('rows'),
     placeholder: $('placeholder'), placeholderText: $('placeholder-text'),
     details: $('details'), detailsBody: $('details-body'),
@@ -1375,20 +1375,30 @@
     if (e.key === 'Escape') { els.search.value = ''; applySearch(false); }
   });
 
-  els.fetch.addEventListener('click', async () => {
+  /** Ergebnis von „Pull“ als kurze Meldung, eine Zeile je Branch. */
+  function pullMessage({ updated, diverged, failed }) {
+    const lines = [
+      ...updated.map((b) => `„${b.name}“ aktualisiert (+${b.count})`),
+      ...diverged.map((b) => `„${b.name}“ nicht aktualisiert: ${b.ahead} eigene und ${b.behind} neue Commits – bitte mergen oder rebasen`),
+      ...failed.map((b) => `„${b.name}“ nicht aktualisiert: ${b.error}`),
+    ];
+    return lines.length ? lines.join('\n') : 'Alle lokalen Branches sind aktuell';
+  }
+
+  els.pull.addEventListener('click', async () => {
     if (!state.repo) return;
-    els.fetch.disabled = true;
-    els.fetch.textContent = 'Fetch…';
+    els.pull.disabled = true;
+    els.pull.textContent = 'Pull…';
     try {
-      await window.api.fetch(state.repo);
-      toast('Fetch abgeschlossen');
+      const res = await window.api.pull(state.repo);
+      toast(pullMessage(res), res.diverged.length + res.failed.length > 0);
       await loadGraph({ silent: true });
       checkPrWatch(true);
     } catch (err) {
       toast(cleanErr(err), true);
     } finally {
-      els.fetch.disabled = false;
-      els.fetch.textContent = 'Fetch';
+      els.pull.disabled = false;
+      els.pull.textContent = 'Pull';
     }
   });
 
@@ -1413,7 +1423,7 @@
     if (state.repo && Date.now() - state.lastLoad > 4000) loadGraph({ silent: true });
   });
 
-  // Jede Minute im Hintergrund still neu laden (nur lokale Daten, kein Fetch)
+  // Jede Minute im Hintergrund still neu laden (nur lokale Daten, kein Pull)
   const AUTO_REFRESH_MS = 60 * 1000;
   setInterval(() => {
     if (state.repo && Date.now() - state.lastLoad >= AUTO_REFRESH_MS - 1000) loadGraph({ silent: true });

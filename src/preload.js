@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   commit: (repo, hash) => ipcRenderer.invoke('repo:commit', repo, hash),
   commitDiff: (repo, hash, file, from) => ipcRenderer.invoke('repo:commitDiff', repo, hash, file, from),
   compare: (repo, a, b) => ipcRenderer.invoke('repo:compare', repo, a, b),
-  fetch: (repo) => ipcRenderer.invoke('repo:fetch', repo),
+  pull: (repo) => ipcRenderer.invoke('repo:pull', repo),
   setLanguage: (lang) => ipcRenderer.invoke('settings:setLanguage', lang),
   setBranchColor: (repo, name, color) => ipcRenderer.invoke('settings:setBranchColor', repo, name, color),
   setBranchHidden: (repo, name, hidden) => ipcRenderer.invoke('settings:setBranchHidden', repo, name, hidden),
