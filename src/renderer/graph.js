@@ -63,6 +63,86 @@
     return best;
   }
 
+  function hslHex(h, s, l) {
+    const f = (n) => {
+      const k = (n + h / 30) % 12;
+      const v = l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+      return Math.round(v * 255).toString(16).padStart(2, '0');
+    };
+    return `#${f(0)}${f(8)}${f(4)}`;
+  }
+  /** Empfundene Helligkeit (0–1) einer Hex-Farbe. */
+  const luma = (hex) => [0.299, 0.587, 0.114]
+    .reduce((sum, w, i) => sum + (w * parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16)) / 255, 0);
+  // Zusatzfarben, wenn die Palette aufgebraucht ist (hell genug für dunklen Hintergrund und dunkle Label-Schrift)
+  const EXTRA = [0.62, 0.75, 0.5].flatMap((l) => Array.from({ length: 72 }, (_, i) => hslHex(i * 5, 0.8, l)))
+    .filter((c) => luma(c) >= 0.45);
+
+  /** Farbe, die in `used` nicht vorkommt: freie Palettenfarbe, sonst die unähnlichste Zusatzfarbe. */
+  function pickUnused(used) {
+    const taken = [...used].map(hueLight);
+    const best = (list, limit) => {
+      let res = null;
+      let resScore = limit;
+      for (const c of list) {
+        if (used.has(c)) continue;
+        const hl = hueLight(c);
+        const score = taken.reduce((m, t) => Math.max(m, simHL(hl, t)), 0);
+        if (score < resScore) { resScore = score; res = c; }
+      }
+      return res;
+    };
+    return best(PALETTE, 0.85) || best(EXTRA, Infinity) || PALETTE[0];
+  }
+
+  /**
+   * Automatische Branch-Farben, die über Neuladen hinweg gleich bleiben. Branches, die neu
+   * in den Graphen kommen (erstellt, eingeblendet), bekommen eine dort unbenutzte Farbe.
+   *
+   * lanes:  [{ idx, name, base }] je Farbindex; name = Branch (null: keiner), base = Farbe laut Layout
+   * names:  alle sichtbaren Branchnamen, auch solche ohne eigene Spur
+   * custom: vom Nutzer gesetzte Farben (Name -> Farbe)
+   * store:  Ergebnis des letzten Aufrufs (null: Repository zum ersten Mal geöffnet)
+   *         Name -> { c: Farbe, u: als unbenutzte Farbe vergeben, v: zuletzt sichtbar }
+   * Rückgabe: { store, lanes: Map Farbindex -> Farbe, loose: Map Name -> Farbe (ohne eigene Spur) }
+   */
+  function assignColors({ lanes, names, custom = {}, store = null }) {
+    const old = new Map(Object.entries(store || {}));
+    const next = new Map([...old].map(([n, e]) => [n, { ...e, v: false }]));
+    const laneOf = new Map(lanes.filter((l) => l.name != null).map((l) => [l.name, l]));
+    const used = new Set(Object.values(custom).map((c) => c.toLowerCase()));
+    const fixed = new Set(used); // Farben, die das Layout nicht berücksichtigt hat
+    const fresh = [];
+    for (const name of new Set([...laneOf.keys(), ...names])) {
+      const lane = laneOf.get(name);
+      const prev = old.get(name);
+      if (store && (!prev?.v || (lane && !prev.c))) { fresh.push(name); continue; }
+      const e = store ? { ...prev, v: true } : { c: lane ? lane.base : null, u: false, v: true };
+      next.set(name, e);
+      if (!e.c || (!lane && !e.u)) continue;
+      used.add(e.c);
+      if (e.u || e.c !== lane.base) fixed.add(e.c);
+    }
+    const colors = new Map();
+    // Spuren ohne eigenen Branch behalten die Layout-Farbe, solange sie keinem Branch in die Quere kommt
+    for (const l of lanes) {
+      if (l.name != null) continue;
+      const c = fixed.has(l.base) ? pickUnused(used) : l.base;
+      colors.set(l.idx, c);
+      used.add(c);
+    }
+    for (const name of fresh) {
+      const prev = old.get(name)?.c;
+      const c = prev && !used.has(prev) ? prev : pickUnused(used);
+      next.set(name, { c, u: true, v: true });
+      used.add(c);
+    }
+    for (const [name, l] of laneOf) colors.set(l.idx, next.get(name).c);
+    const loose = new Map();
+    for (const [name, e] of next) if (e.v && e.u && !laneOf.has(name)) loose.set(name, e.c);
+    return { store: Object.fromEntries(next), lanes: colors, loose };
+  }
+
   function computeLayout(commits) {
     const index = new Map();
     commits.forEach((c, i) => index.set(c.hash, i));
@@ -556,7 +636,7 @@
     return { owner, ghosts };
   }
 
-  const api = { similarity, parseMergeSubject, computeLayout, computeBranchLayout, sinkEmptyCommits, inferBranches, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
+  const api = { similarity, assignColors, parseMergeSubject, computeLayout, computeBranchLayout, sinkEmptyCommits, inferBranches, firstParentChain, ancestors, computeForks, simplifyCommits, plainName, PALETTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GraphLayout = api;
 })(typeof window !== 'undefined' ? window : globalThis);

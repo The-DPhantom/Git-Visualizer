@@ -24,7 +24,7 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
 ## Funktionen
 
 - **Repositories**: einzeln hinzufügen (＋) oder einen ganzen Ordner nach Repos durchsuchen (⌕). Die Liste wird gespeichert.
-- **Commit-Graph** über alle Branches: farbige Spuren, Merge-Knoten (hohl), aktueller HEAD (weißer Ring), Labels für lokale Branches, Remote-Branches (☁) und Tags (🏷).
+- **Commit-Graph** über alle Branches: farbige Spuren, Merge-Knoten (hohl), aktueller HEAD (weißer Ring), Labels für lokale Branches, Remote-Branches (☁) und Tags (🏷). Kommt ein Branch neu dazu (erstellt oder eingeblendet), bekommt er eine Farbe, die im Graphen noch nicht vorkommt; die übrigen Branches behalten ihre.
 - **Nur Graph** (Taste `G`): blendet Commit-Texte, Autor, Datum und Hash aus und zeigt nur den Graphen mit Branch-Namen und Abzweigungen. Fährst du mit der Maus über eine Zeile, erscheint die Commit-Nachricht.
 - **Diagramm** (Taste `D`): der Graph als frei zoom- und verschiebbare Fläche. Jeder Commit ist ein Punkt, alle Abzweigungen und Merges sind Linien. Ziehen verschiebt, das Mausrad scrollt, `Strg`+Mausrad (oder Pinch) zoomt, ein Doppelklick zoomt hinein. „Einpassen“ (`0`) zeigt alles, „Spuren einpassen“ (`B`) füllt die Breite mit allen Abzweigungen. Unter „Anpassen“ lassen sich Richtung (vertikal/horizontal), Abstände, Punktgröße, Beschriftungen und die Minikarte einstellen. Ein Klick auf einen Punkt öffnet die Details, ein Klick auf einen Branch-Namen fokussiert ihn.
 - **Nur Struktur** (Menü „Anzeige“): zeigt nur Branch-Spitzen, Tags, Abzweigpunkte und Merges. Wie viele Commits dazwischen ausgeblendet sind, steht als `⋯ n` daneben. Zusammen mit „Nur Graph“ ist das die kompakteste Übersicht.
