@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const { createAssistant } = require('./assistant');
+const { collectChanges, descriptionPrompt } = require('./prdescription');
 
 const FIELD = '\x1f';
 const RECORD = '\x1e';
@@ -714,6 +715,31 @@ ipcMain.handle('pr:unwatch', (_e, repo, url) => {
   if (!s.prWatch[repo].length) delete s.prWatch[repo];
   saveSettings(s);
   return s.prWatch[repo] || [];
+});
+
+/** Voller Ref-Name eines Branches; mit preferRemote der Stand auf dem Remote, falls vorhanden. */
+async function branchRef(repo, name, remote, preferRemote) {
+  const exists = (ref) => git(repo, ['show-ref', '--verify', '--quiet', ref]).then(() => true, () => false);
+  const refs = [`refs/heads/${name}`, `refs/remotes/${name}`];
+  if (preferRemote && remote) refs.unshift(`refs/remotes/${remote}/${name}`);
+  for (const ref of refs) if (await exists(ref)) return ref;
+  throw new Error(`Branch nicht gefunden: ${name}`);
+}
+
+/** Lässt die KI beschreiben, was der Quell-Branch gegenüber dem Ziel ändert. */
+ipcMain.handle('pr:describe', async (_e, repo, { head, base, title } = {}) => {
+  head = String(head || ''); base = String(base || '');
+  if (!head || !base) throw new Error('Quelle und Ziel des Pull Requests angeben.');
+  const remotes = await remotesOf(repo);
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0];
+  // Ziel: Stand auf dem Remote – damit vergleicht auch GitHub, das lokale Ziel kann veraltet sein
+  const baseRef = await branchRef(repo, base, remote, true);
+  const headRef = await branchRef(repo, head, remote, false);
+  const changes = await collectChanges(git, repo, baseRef, headRef);
+  const prompt = descriptionPrompt({ head, base, title: String(title || ''), changes, lang: loadSettings().language });
+  const text = await assistant.ask(repo, prompt, { timeout: 240000, failed: 'Beschreibung fehlgeschlagen.' });
+  if (!text) throw new Error('Die KI hat keine Beschreibung geliefert. Versuche es erneut.');
+  return text;
 });
 
 ipcMain.handle('pr:create', async (_e, repo, { head, base, title, body, draft, deleteAfterMerge } = {}) => {
