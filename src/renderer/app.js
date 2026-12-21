@@ -20,7 +20,7 @@
   const OVERSCAN = 15;
   const MAX_REFS_COMPACT = 2;
   const CONT_COLOR = '#e879f9'; // Fortsetzung eines fokussierten Branches
-  const { similarity, parseMergeSubject, computeLayout, computeBranchLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
+  const { similarity, assignColors, parseMergeSubject, computeLayout, computeBranchLayout, sinkEmptyCommits, inferBranches, ancestors, computeForks, simplifyCommits, plainName, PALETTE } = window.GraphLayout;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -57,6 +57,8 @@
     totalCommits: 0,
     customColors: {}, // Branchname (ohne Remote) -> '#rrggbb'
     laneOverride: new Map(), // Farbindex -> eigene Farbe
+    laneAuto: new Map(), // Farbindex -> automatische, gemerkte Farbe
+    looseColors: new Map(), // Branchname -> automatische Farbe neuer Branches ohne eigene Spur
     deleted: new Map(), // Name -> gelöschter Branch { name, hash, pr, merge, commits }
     allByHash: new Map(), // alle geladenen Commits (auch bei „Nur Struktur“)
   };
@@ -96,8 +98,8 @@
 
   // Farbe einer Spur: eigene Branch-Farbe (falls gesetzt), sonst Palette.
   // Im Branch-Fokus hat die Farbe des fokussierten Branches Vorrang: ähnliche Spuren werden umgefärbt.
-  const baseColorOf = (idx) =>
-    state.laneOverride.get(idx) || PALETTE[(state.layout?.slots?.[idx] ?? idx) % PALETTE.length];
+  const layoutColorOf = (idx) => PALETTE[(state.layout?.slots?.[idx] ?? idx) % PALETTE.length];
+  const baseColorOf = (idx) => state.laneOverride.get(idx) || state.laneAuto.get(idx) || layoutColorOf(idx);
   function colorOf(idx) {
     const hl = state.highlight;
     if (!hl || !state.layout) return baseColorOf(idx);
@@ -140,7 +142,12 @@
     const b = state.data?.branches.find((x) => x.name === name);
     return b ? plainName(b) : name;
   }
-  const customColor = (name) => (name ? state.customColors[colorKey(name)] || null : null);
+  /** Farbe, die dem Branch selbst gehört (vom Nutzer gesetzt oder neu ohne eigene Spur), sonst null. */
+  const customColor = (name) => {
+    if (!name) return null;
+    const key = colorKey(name);
+    return state.customColors[key] || state.looseColors.get(key) || null;
+  };
 
   /**
    * Gelöschte Branches (Name aus Merge-Nachrichten): je Name die neueste Spitze,
@@ -233,6 +240,31 @@
       out.push({ ...c, parents, realParents: c.parents, hiddenSide: true });
     }
     return out;
+  }
+
+  /** Automatische Farben vergeben und je Repository merken: neue Branches bekommen eine unbenutzte Farbe. */
+  function assignAutoColors() {
+    const lanes = new Map();
+    const named = new Set();
+    state.data.commits.forEach((c, i) => {
+      const idx = state.layout.rows[i].color;
+      if (lanes.has(idx)) return;
+      const own = state.owner.get(c.hash);
+      const key = own?.name ? colorKey(own.name) : null;
+      // Weitere Spuren desselben Branches zählen als namenlos
+      const name = key != null && !named.has(key) ? key : null;
+      if (name != null) named.add(name);
+      lanes.set(idx, { idx, name, base: layoutColorOf(idx) });
+    });
+    const names = state.data.branches.map((b) => plainName(b));
+    for (const n of state.deleted.keys()) if (deletedShown(n)) names.push(n);
+    const storeKey = `autoColors:${state.repo}`;
+    let store = null;
+    try { store = JSON.parse(localStorage.getItem(storeKey)); } catch { /* unlesbar: neu vergeben */ }
+    const res = assignColors({ lanes: [...lanes.values()], names, custom: state.customColors, store });
+    state.laneAuto = res.lanes;
+    state.looseColors = res.loose;
+    localStorage.setItem(storeKey, JSON.stringify(res.store));
   }
 
   /** Spurfarben aus den eigenen Branch-Farben ableiten (Besitzer der obersten Zeile je Spurfarbe). */
@@ -373,6 +405,7 @@
       state.data = data;
       state.rowByHash = new Map(data.commits.map((c, i) => [c.hash, i]));
       state.layout = buildLayout(data);
+      assignAutoColors();
       computeLaneOverrides();
       state.selected = prevSelectedHash && state.rowByHash.has(prevSelectedHash) ? state.rowByHash.get(prevSelectedHash) : -1;
       if (state.highlight) {
@@ -443,6 +476,7 @@
   function relayout() {
     if (!state.data) return;
     state.layout = buildLayout(state.data);
+    assignAutoColors();
     computeLaneOverrides();
     if (state.highlight) {
       const b = state.data.branches.find((x) => x.name === state.highlight.name)
