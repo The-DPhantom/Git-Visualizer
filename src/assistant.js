@@ -296,7 +296,7 @@ function friendlyError(text) {
   return text;
 }
 
-// ---------- Einzelnen Befehl erklären (eigener, werkzeugloser Aufruf) ----------
+// ---------- Einzelne Frage an die KI (eigener, werkzeugloser Aufruf) ----------
 function explainPromptDe(repo, tool, input = {}) {
   let what;
   if (tool === 'Bash') what = `diesen Shell-Befehl:\n\n${input.command}`;
@@ -352,25 +352,36 @@ function explainPrompt(repo, tool, input = {}, lang = 'de') {
   ].join('\n');
 }
 
-function explain(repo, tool, input, opts = {}) {
+function ask(repo, prompt, opts = {}, { timeout = 120000, failed = 'Anfrage fehlgeschlagen.' } = {}) {
   return new Promise((resolve, reject) => {
     const cmd = opts.command || claudeCommand();
-    const proc = spawn(cmd, [...(opts.prefixArgs || []), '-p', '--tools', '', '--output-format', 'json'], { cwd: repo, windowsHide: true, env: process.env });
+    const proc = spawn(cmd, [...(opts.prefixArgs || []), '-p', '--tools', '', '--strict-mcp-config', '--output-format', 'json'], { cwd: repo, windowsHide: true, env: process.env });
     let out = '';
     let err = '';
-    const timer = setTimeout(() => proc.kill(), 120000);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; proc.kill(); }, timeout);
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
+    // Beendet sich claude vor dem Lesen der Eingabe, meldet "close" den Fehler
+    proc.stdin.on('error', () => {});
     proc.stdout.on('data', (d) => { out += d; });
     proc.stderr.on('data', (d) => { err += d; });
     proc.on('error', (e) => { clearTimeout(timer); reject(new Error(e.code === 'ENOENT' ? 'Claude Code ("claude") wurde nicht gefunden.' : e.message)); });
-    proc.on('exit', () => {
+    proc.on('close', () => {
       clearTimeout(timer);
+      if (timedOut) return reject(new Error('Claude Code hat nicht rechtzeitig geantwortet. Versuche es erneut.'));
       let res;
       try { res = JSON.parse(out); } catch { return reject(new Error((err || out || 'Keine Antwort von Claude Code.').trim().slice(-600))); }
-      if (res.is_error) return reject(new Error(friendlyError(res.result || 'Erklärung fehlgeschlagen.')));
+      if (res.is_error) return reject(new Error(friendlyError(res.result || failed)));
       resolve(String(res.result || '').trim());
     });
-    proc.stdin.end(explainPrompt(repo, tool, input, opts.getLanguage?.() === 'en' ? 'en' : 'de'));
+    proc.stdin.end(prompt);
   });
+}
+
+function explain(repo, tool, input, opts = {}) {
+  const lang = opts.getLanguage?.() === 'en' ? 'en' : 'de';
+  return ask(repo, explainPrompt(repo, tool, input, lang), opts, { failed: 'Erklärung fehlgeschlagen.' });
 }
 
 // ---------- Anmeldung bei Claude Code ----------
@@ -466,6 +477,7 @@ function createAssistant(send, opts = {}) {
     reset: (repo) => get(repo).reset(),
     setAutoApprove: (repo, on) => { get(repo).autoApprove = !!on; },
     explain: (repo, tool, input) => explain(repo, tool, input, opts),
+    ask: (repo, prompt, options) => ask(repo, prompt, opts, options),
     disposeAll: () => { for (const s of sessions.values()) s.stop(); },
   };
 }

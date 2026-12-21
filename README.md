@@ -48,6 +48,7 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
   - „ohne Rückfrage“ im Chatkopf führt alles direkt aus (pro Repo, mit Sicherheitsabfrage). ⟲ startet einen neuen Chat, „■ Stopp“ bricht ab.
   - **Anmeldung in der App**: Der Konto-Knopf 👤 im Chat-Kopf zeigt, ob du bei Claude angemeldet bist (grüner/roter Punkt), mit welchem Konto, Plan und bis wann. Darüber meldest du dich an (Claude-Abo oder API-Konto/Console), wechselst das Konto oder meldest dich ab. Beim Anmelden öffnet sich der Browser; falls nicht, gibt es einen Link und ein Feld für den Code. Bei einem Anmeldefehler im Chat erscheint direkt „Jetzt anmelden“.
   - Voraussetzung: [Claude Code](https://claude.com/claude-code) ist installiert (`claude` im `PATH` oder unter `%USERPROFILE%\.local\bin`). Anmelden geht in der App oder im Terminal mit `claude auth login`.
+- **KI-Beschreibung für Pull Requests**: Im Dialog „Pull Request erstellen“ vergleicht **Mit KI beschreiben** Quelle und Ziel (Commits und Diff, Ziel nach dem zuletzt geholten Remote-Stand) und trägt eine Beschreibung ein, die du vor dem Erstellen bearbeiten kannst. Die Sprache folgt der Einstellung „Sprache der KI“. Commits und Diff gehen dafür an Claude; uncommittete Änderungen sind nicht enthalten.
 - Ohne den KI-Assistenten ändert die App nichts an deinen Repos – sie liest nur (einzige Ausnahme: der Fetch-Knopf).
 
 ## Starten mit Pfad
