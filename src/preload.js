@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteBranch: (repo, opts) => ipcRenderer.invoke('branch:delete', repo, opts),
   checkoutBranch: (repo, name) => ipcRenderer.invoke('branch:checkout', repo, name),
   prInfo: (repo) => ipcRenderer.invoke('pr:info', repo),
+  describePr: (repo, opts) => ipcRenderer.invoke('pr:describe', repo, opts),
   createPr: (repo, opts) => ipcRenderer.invoke('pr:create', repo, opts),
   restoreBranch: (repo, opts) => ipcRenderer.invoke('branch:restore', repo, opts),
   forgetDeleted: (repo, opts) => ipcRenderer.invoke('branch:forgetDeleted', repo, opts),

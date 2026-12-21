@@ -236,7 +236,13 @@
         <label class="m-field"><span>Nach (Ziel)</span><select id="m-base" class="input select">${branchOptions(base)}</select></label>
       </div>
       <label class="m-field"><span>Titel</span><input id="m-title" class="input" value="${esc(lastSubject || headName)}" /></label>
-      <label class="m-field"><span>Beschreibung</span><textarea id="m-body" class="input" rows="5" placeholder="Was ändert dieser Pull Request?"></textarea></label>
+      <div class="m-field">
+        <div class="m-label-row"><label for="m-body">Beschreibung</label><span class="m-label-actions">
+          <button type="button" class="link-btn hidden" id="m-ai-undo" title="Vorherigen Text wiederherstellen">Rückgängig</button>
+          <button type="button" class="btn small" id="m-ai" title="Die KI vergleicht Quelle und Ziel und beschreibt die Änderungen. Dazu werden Commits und Diff an Claude gesendet.">${window.Icons.icon('sparkle')}<span>Mit KI beschreiben</span></button>
+        </span></div>
+        <textarea id="m-body" class="input" rows="9" placeholder="Was ändert dieser Pull Request?"></textarea>
+      </div>
       <label class="m-check"><input type="checkbox" id="m-draft" /> Als Entwurf (Draft) erstellen</label>
       <label class="m-check" title="Die App prüft den Pull Request bei GitHub. Sobald er gemergt ist, löscht sie den Quell-Branch auf GitHub und – wenn er genau auf dem PR-Stand steht – auch lokal."><input type="checkbox" id="m-delete-after" ${localStorage.getItem('prDeleteAfter') === '0' ? '' : 'checked'} /> Quell-Branch nach dem Mergen löschen (GitHub und lokal)</label>
       <p class="muted small" id="m-pr-info">Prüfe GitHub-Verbindung…</p>
@@ -252,10 +258,47 @@
       else el.textContent = 'GitHub CLI (gh) nicht gefunden – die PR-Seite öffnet sich im Browser, dort abschließen.';
     }).catch(() => {});
 
+    const plain = (n) => { const x = branches().find((y) => y.name === n); return x ? App().plainName(x) : n; };
+    const sameBranch = () => {
+      const same = plain($('m-head').value) === plain($('m-base').value);
+      if (same) modal.querySelector('.m-error').textContent = 'Quelle und Ziel müssen verschiedene Branches sein.';
+      return same;
+    };
+
+    // Beschreibung von der KI schreiben lassen
+    const aiBtn = $('m-ai'), undoBtn = $('m-ai-undo'), bodyEl = $('m-body');
+    let previousBody = '';
+    aiBtn.addEventListener('click', async () => {
+      const errEl = modal.querySelector('.m-error');
+      errEl.textContent = '';
+      if (sameBranch()) return;
+      const label = aiBtn.querySelector('span');
+      // Solange die KI schreibt, dürfen sich Branches und Text nicht ändern
+      const locked = [aiBtn, undoBtn, $('m-head'), $('m-base'), $('m-ok')];
+      const lock = (on) => { locked.forEach((el) => { el.disabled = on; }); bodyEl.readOnly = on; };
+      lock(true);
+      label.textContent = 'Vergleiche Branches…';
+      try {
+        const text = await window.api.describePr(repo(), { head: $('m-head').value, base: $('m-base').value, title: $('m-title').value.trim() });
+        previousBody = bodyEl.value;
+        bodyEl.value = text;
+        bodyEl.scrollTop = 0;
+        undoBtn.classList.toggle('hidden', !previousBody.trim());
+      } catch (e) {
+        errEl.textContent = App().cleanErr(e);
+      } finally {
+        lock(false);
+        label.textContent = bodyEl.value.trim() ? 'Neu beschreiben' : 'Mit KI beschreiben';
+      }
+    });
+    undoBtn.addEventListener('click', () => {
+      bodyEl.value = previousBody;
+      undoBtn.classList.add('hidden');
+    });
+
     $('m-ok').addEventListener('click', async (e) => {
       const h = $('m-head').value, bs = $('m-base').value;
-      const plain = (n) => { const x = branches().find((y) => y.name === n); return x ? App().plainName(x) : n; };
-      if (plain(h) === plain(bs)) { modal.querySelector('.m-error').textContent = 'Quelle und Ziel müssen verschiedene Branches sein.'; return; }
+      if (sameBranch()) return;
       try {
         const res = await run(e.currentTarget, 'Erstelle…', () => window.api.createPr(repo(), {
           head: h, base: bs, title: $('m-title').value.trim(), body: $('m-body').value, draft: $('m-draft').checked,
