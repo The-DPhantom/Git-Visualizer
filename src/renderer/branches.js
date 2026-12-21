@@ -308,7 +308,7 @@
         openModal(`
           <h3>${res.created ? 'Pull Request erstellt' : res.existed ? 'Pull Request existiert schon' : 'Pull Request im Browser abschließen'}</h3>
           <p>${res.url ? `<a class="link" id="m-url">${esc(res.url)}</a>` : 'Fertig.'}</p>
-          ${res.watching ? `<p class="muted small">Sobald der PR gemergt ist, löscht die App den Branch „${esc(App().plainName(branches().find((x) => x.name === h) || { name: h }))}“ (geprüft beim Öffnen des Repos, bei Fetch und alle 5 Minuten).</p>` : ''}
+          ${res.watching ? `<p class="muted small">Sobald der PR gemergt ist, löscht die App den Branch „${esc(App().plainName(branches().find((x) => x.name === h) || { name: h }))}“ (geprüft beim Öffnen des Repos, bei Pull und alle 5 Minuten).</p>` : ''}
           <div class="m-actions">${res.url ? '<button class="btn" id="m-open">Auf GitHub öffnen</button>' : ''}<button class="btn primary" data-close>OK</button></div>`);
         const open = () => window.api.openExternal(res.url);
         $('m-open')?.addEventListener('click', open);

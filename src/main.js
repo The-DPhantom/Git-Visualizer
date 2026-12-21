@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const { createAssistant } = require('./assistant');
+const { pullAll } = require('./pull');
 const { collectChanges, descriptionPrompt } = require('./prdescription');
 
 const FIELD = '\x1f';
@@ -486,10 +487,7 @@ ipcMain.handle('repo:compare', async (_e, repo, a, b) => {
   };
 });
 
-ipcMain.handle('repo:fetch', async (_e, repo) => {
-  await git(repo, ['fetch', '--all', '--prune'], { timeout: 180000 });
-  return true;
-});
+ipcMain.handle('repo:pull', (_e, repo) => pullAll(git, repo));
 
 // ---------- Branches anlegen / löschen, Pull Requests ----------
 async function remotesOf(repo) {

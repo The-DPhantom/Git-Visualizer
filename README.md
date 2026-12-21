@@ -38,7 +38,8 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
   - **Vergleich** mit einem anderen Branch und **Historie** aller Commits davor.
 - **Branch-Labels** sehen in Graph-Liste und Details gleich aus: gefüllt = lokal, umrandet = Remote-Branch, gestrichelt = gelöscht, Wolke = liegt (auch) auf dem Remote, weißer Rahmen = ausgecheckt.
 - **Anzeige**: Abzweigungen, Remotes, Sortierung nach Inhalt, „Nur Struktur“, „Kompakt“ und das Commit-Limit liegen gesammelt in diesem Menü.
-- **Suche** (Strg+F, Enter = nächster Treffer), **Fetch**-Knopf, **F5** zum Neuladen; beim Zurückkehren ins Fenster und jede Minute im Hintergrund wird automatisch aktualisiert (nur lokal, ohne Fetch).
+- **Suche** (Strg+F, Enter = nächster Treffer), **F5** zum Neuladen der Anzeige; beim Zurückkehren ins Fenster und jede Minute im Hintergrund wird automatisch aktualisiert (nur lokal, ohne Pull).
+- **Pull**-Knopf: holt alle Remotes (`git fetch --all --prune`) und zieht alle lokalen Branches mit Upstream per Fast-Forward nach, auch die nicht ausgecheckten. Branches mit eigenen und neuen Remote-Commits sowie Konflikte mit uncommitteten Änderungen bleiben unverändert und werden gemeldet.
 - **KI-Assistent** (Knopf **✦ KI** oder `Strg+K`): Chat, in dem du Befehle oder Aufgaben eingibst („lege Branch feature/x an“, „committe alles mit passender Nachricht“, „welche Branches sind schon gemergt?“). Claude Code führt sie im gewählten Repository aus, der Graph aktualisiert sich danach automatisch.
   - Lesende Git-Befehle (`status`, `log`, `diff`, `show`, `branch -a` …) und das Lesen von Dateien laufen sofort.
   - Alles andere (commit, push, checkout, reset, Dateiänderungen …) erscheint als Karte mit **Ausführen**/**Ablehnen**. Bei Dateiänderungen siehst du vorher den Diff.
@@ -49,7 +50,7 @@ Voraussetzung: Git ist installiert und im `PATH`. Nach dem Kopieren auf einen an
   - **Anmeldung in der App**: Der Konto-Knopf 👤 im Chat-Kopf zeigt, ob du bei Claude angemeldet bist (grüner/roter Punkt), mit welchem Konto, Plan und bis wann. Darüber meldest du dich an (Claude-Abo oder API-Konto/Console), wechselst das Konto oder meldest dich ab. Beim Anmelden öffnet sich der Browser; falls nicht, gibt es einen Link und ein Feld für den Code. Bei einem Anmeldefehler im Chat erscheint direkt „Jetzt anmelden“.
   - Voraussetzung: [Claude Code](https://claude.com/claude-code) ist installiert (`claude` im `PATH` oder unter `%USERPROFILE%\.local\bin`). Anmelden geht in der App oder im Terminal mit `claude auth login`.
 - **KI-Beschreibung für Pull Requests**: Im Dialog „Pull Request erstellen“ vergleicht **Mit KI beschreiben** Quelle und Ziel (Commits und Diff, Ziel nach dem zuletzt geholten Remote-Stand) und trägt eine Beschreibung ein, die du vor dem Erstellen bearbeiten kannst. Die Sprache folgt der Einstellung „Sprache der KI“. Commits und Diff gehen dafür an Claude; uncommittete Änderungen sind nicht enthalten.
-- Ohne den KI-Assistenten ändert die App nichts an deinen Repos – sie liest nur (einzige Ausnahme: der Fetch-Knopf).
+- Ohne den KI-Assistenten ändert die App nichts an deinen Repos – sie liest nur (Ausnahmen: der Pull-Knopf und Branch-Aktionen, die du selbst auslöst).
 
 ## Starten mit Pfad
 
